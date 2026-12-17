@@ -100,9 +100,7 @@ const (
 var panel = lg.NewStyle().Background(bg).Foreground(lg.Color("#BCBEC4"))
 
 func ink(c lg.TerminalColor, s string) string { return panel.Foreground(c).Render(s) }
-func bold(s string) string                    { return panel.Bold(true).Render(s) }
-
-func fit(s string, w int) string { return ansi.Truncate(s, max(0, w), "…") }
+func fit(s string, w int) string              { return ansi.Truncate(s, max(0, w), "…") }
 func pair(left, right string, w int) string {
 	gap := w - lg.Width(left) - lg.Width(right)
 	if gap < 1 {
@@ -131,32 +129,38 @@ var sections = []struct {
 
 func (m model) card(t task, c lg.TerminalColor) []string {
 	w := max(1, m.w-3)
-	title := bold(t.title)
-	note := t.note
-	if t.state == "ask" {
-		note = panel.Foreground(gold).Bold(true).Render(note)
+	title, note := panel.Bold(true), panel
+	subdued := panel.Foreground(muted)
+	switch t.state {
+	case "ask":
+		note = panel.Foreground(gold).Bold(true)
+	case "done", "cancel":
+		title, note = subdued, subdued
 	}
-	if t.state == "done" || t.state == "cancel" {
-		title = ink(muted, t.title)
-		note = ink(muted, note)
-	}
-	text := ink(c, fmt.Sprintf("#%d ", t.id)) + title
-	meta := t.agent + " · " + stamp(t.updated)
+	// Keep metadata separate from wrapped task text.
+	id := ink(c, fmt.Sprintf("#%d", t.id))
+	clock := stamp(t.updated)
+	grey := lg.Color("#7889A5")
+	agent := t.agent
 	if m.path == "" {
-		meta = t.project + " · " + meta
+		agent += " · " + t.project
 	}
-	lines := strings.Split(ansi.Wrap(text, w, ""), "\n")
-	last := len(lines) - 1
-	if t.note != "" {
-		lines = append(lines, strings.Split(ansi.Wrap(note, w, ""), "\n")...)
-	}
-	if lg.Width(lines[last])+lg.Width(meta)+2 > w {
-		last = len(lines) - 1
-	}
-	if lg.Width(lines[last])+lg.Width(meta)+2 <= w {
-		lines[last] = pair(lines[last], ink(muted, meta), w)
+	space := w - lg.Width(id) - lg.Width(clock) - 3
+	var lines []string
+	if space >= 5 {
+		left := id + "  " + ink(muted, fit(agent, space))
+		lines = []string{pair(left, ink(grey, clock), w)}
 	} else {
-		lines = append(lines, strings.Split(ansi.Wrap(ink(muted, meta), w, ""), "\n")...)
+		lines = []string{fit(id+"  "+ink(muted, agent), w), ink(grey, clock)}
+	}
+	appendWrapped := func(text string, style lg.Style) {
+		for _, part := range strings.Split(ansi.Wrap(text, w, ""), "\n") {
+			lines = append(lines, style.Render(part))
+		}
+	}
+	appendWrapped(t.title, title)
+	if t.note != "" {
+		appendWrapped(t.note, note)
 	}
 	for i, s := range lines {
 		prefix := "  "
@@ -186,7 +190,7 @@ func (m model) body() []string {
 		if len(items) == 0 && m.filter == 0 {
 			continue
 		}
-		heading := fmt.Sprintf(" %d %s  %d ", i+1, section.label, len(items))
+		heading := fmt.Sprintf(" %s (%d) ", section.label, len(items))
 		rows = append(rows, panel.Foreground(section.color).Bold(true).Render(heading)+ink(line, strings.Repeat("─", max(0, m.w-lg.Width(heading)-1))))
 		if len(items) == 0 {
 			rows = append(rows, ink(muted, "   No tasks"))
@@ -251,7 +255,7 @@ func (m model) View() string {
 		status = "Offline"
 		color = gold
 	}
-	badge := lg.NewStyle().Bold(true).Foreground(bg).Background(mint).Padding(0, 1).Render("◈ TaskDeck")
+	badge := lg.NewStyle().Bold(true).Foreground(bg).Background(violet).Padding(0, 1).Render("◈ TaskDeck")
 	bar := panel.Background(lg.Color("#1B2333")).Foreground(color)
 	width := m.w - lg.Width(badge)
 	header := badge + bar.Width(width).Render(fit("  "+status, width))
@@ -273,7 +277,7 @@ func (m model) View() string {
 			detail = "1–5  Filter tasks\nd  Toggle completed\n↑↓  Scroll   q  Quit\nEsc  Back"
 		}
 		box := panel.Border(lg.RoundedBorder()).BorderForeground(line).BorderBackground(bg).Padding(1, 2).Align(lg.Center)
-		message := panel.Bold(true).Foreground(mint).Render(title) + "\n" + ink(muted, detail)
+		message := panel.Bold(true).Foreground(violet).Render(title) + "\n" + ink(muted, detail)
 		card := box.Render(message)
 		if lg.Width(card) <= m.w && lg.Height(card) <= m.page() {
 			body = strings.Split(lg.Place(m.w, m.page(), lg.Center, lg.Center, card, lg.WithWhitespaceBackground(bg)), "\n")

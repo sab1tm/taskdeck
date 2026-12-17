@@ -4,10 +4,13 @@ import (
 	"database/sql"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
+	lg "github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBoard(t *testing.T) {
@@ -178,11 +181,11 @@ func TestDeferred(t *testing.T) {
 		runCommand("done", runCommand("add", "Тест"), "готово")
 	}
 	s := render()
-	if !strings.Contains(s, "0 active") || !strings.Contains(s, "ToDo  1") || !strings.Contains(s, "После релиза") || strings.Index(s, "ToDo") > strings.Index(s, "Completed") {
+	if !strings.Contains(s, "0 active") || !strings.Contains(s, "ToDo (1)") || !strings.Contains(s, "После релиза") || strings.Index(s, "ToDo") > strings.Index(s, "Completed") {
 		t.Fatal(s)
 	}
 	runCommand("work", id, "Продолжаю")
-	if s = render(); strings.Contains(s, "ToDo  1") || !strings.Contains(s, "1 active") || !strings.Contains(s, "Продолжаю") {
+	if s = render(); strings.Contains(s, "ToDo (1)") || !strings.Contains(s, "1 active") || !strings.Contains(s, "Продолжаю") {
 		t.Fatal(s)
 	}
 }
@@ -235,6 +238,50 @@ func TestEmptyBoard(t *testing.T) {
 			if ansi.StringWidth(line) > w {
 				t.Fatal(w, line)
 			}
+		}
+	}
+}
+
+func TestWrappedCardColors(t *testing.T) {
+	old := lg.ColorProfile()
+	lg.SetColorProfile(termenv.TrueColor)
+	defer lg.SetColorProfile(old)
+	m := model{path: "/project", w: 21, h: 30}
+	for _, state := range []string{"done", "cancel", "ask", "work"} {
+		item := task{id: 42, state: state, title: "Заголовок переносится", note: "Пояснение продолжается", agent: "Очень длинное имя агента"}
+		lines := m.card(item, muted)
+		title, note := panel.Bold(true), panel
+		if state == "ask" {
+			note = panel.Foreground(gold).Bold(true)
+		}
+		if state == "done" || state == "cancel" {
+			title = panel.Foreground(muted)
+			note = title
+		}
+		for _, want := range []string{title.Render("переносится"), note.Render("продолжается")} {
+			if !strings.Contains(strings.Join(lines, "\n"), want) {
+				t.Errorf("%s missing %q in %q", state, want, lines)
+			}
+		}
+		for _, s := range lines {
+			if ansi.StringWidth(s) > m.w {
+				t.Fatal(s)
+			}
+		}
+	}
+	if !strings.Contains(m.View(), lg.NewStyle().Bold(true).Foreground(bg).Background(violet).Render("◈ TaskDeck")) {
+		t.Fatalf("expected violet badge %q", strings.Split(m.View(), "\n")[0])
+	}
+}
+
+func TestCardMetadata(t *testing.T) {
+	for _, width := range []int{30, 54, 80} {
+		m := model{path: "/repo", w: width}
+		item := task{id: 16, agent: "Codex", updated: time.Now().Unix(), title: "Название", note: "Пояснение"}
+		lines := m.card(item, muted)
+		header := ansi.Strip(lines[0])
+		if len(lines) != 3 || !strings.Contains(header, "#16  Codex") || !strings.HasSuffix(header, stamp(item.updated)) || ansi.StringWidth(header) != width {
+			t.Fatal(lines)
 		}
 	}
 }
