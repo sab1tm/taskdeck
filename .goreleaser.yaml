@@ -48,3 +48,5 @@ release:
     ```bash
     curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | sh
     ```
+
+    To enable task plans in Codex or Claude Code, run `taskdeck setup` after upgrading and start a new agent session.

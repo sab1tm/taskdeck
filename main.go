@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"errors"
@@ -27,13 +28,16 @@ var skill string
 
 var version = "dev"
 
-const usage = `taskdeck [watch | active | all | list [--all] | rex [--block ID]]
-taskdeck add "Title" [-p project] [-a agent]
+const usage = `taskdeck [watch | active | all | list [--all|--active] | rex [--block ID]]
+taskdeck add "Title" [-p project] [-a agent] [--plan "Step" ...]
+taskdeck plan ID ["Current step" "Next step" ... | --clear]
+taskdeck step ID NUMBER "Result" [--done ["Summary"]]
 taskdeck work|ask|todo|defer|done|cancel ID "Text"
 taskdeck setup [codex|claude|--all]
 taskdeck version`
 
 type task struct {
+	steps                              []step
 	id, updated, revision              int64
 	title, project, agent, state, note string
 }
@@ -81,6 +85,9 @@ func migrate(db *sql.DB) error {
 	if _, err = tx.Exec("CREATE INDEX IF NOT EXISTS tasks_path_state ON tasks(project_path,state,revision)"); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(createSteps); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -106,9 +113,17 @@ func change(db *sql.DB, path string, args []string) (int64, error) {
 	now := time.Now().Unix()
 	invalid := errors.New(usage)
 	if args[0] == "add" {
+		var titles []string
 
 		project, agent, title := filepath.Base(path), "Me", ""
 		for i := 1; i < len(args); i++ {
+			if args[i] == "--plan" {
+				titles = args[i+1:]
+				if len(titles) == 0 {
+					return 0, invalid
+				}
+				break
+			}
 			key, val, eq := strings.Cut(args[i], "=")
 			switch key {
 			case "-p", "--project", "-a", "--agent":
@@ -134,11 +149,23 @@ func change(db *sql.DB, path string, args []string) (int64, error) {
 		if title == "" {
 			return 0, invalid
 		}
-		r, err := db.Exec("INSERT INTO tasks(project_path,title,project,agent,state,note,updated,revision) VALUES(?,?,?,?,'work','',?,"+rev+")", path, title, project, agent, now)
+		tx, err := db.Begin()
 		if err != nil {
 			return 0, err
 		}
-		return r.LastInsertId()
+		defer tx.Rollback()
+		r, err := tx.Exec("INSERT INTO tasks(project_path,title,project,agent,state,note,updated,revision) VALUES(?,?,?,?,'work','',?,"+rev+")", path, title, project, agent, now)
+		if err != nil {
+			return 0, err
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			return 0, err
+		}
+		if err = insertSteps(tx, id, 0, titles); err != nil {
+			return 0, err
+		}
+		return id, tx.Commit()
 	}
 	if len(args) != 3 || clean(args[2]) == "" {
 		return 0, invalid
@@ -151,7 +178,7 @@ func change(db *sql.DB, path string, args []string) (int64, error) {
 	if state == "todo" {
 		state = "defer"
 	}
-	r, err := db.Exec("UPDATE tasks SET state=?,note=?,updated=?,revision="+rev+" WHERE id=? AND project_path=?", state, clean(args[2]), now, id, path)
+	r, err := db.Exec("UPDATE tasks SET state=?,note=?,updated=?,revision="+rev+" WHERE id=? AND project_path=? AND (?!='done' OR NOT EXISTS (SELECT 1 FROM steps WHERE task_id=tasks.id AND result=''))", state, clean(args[2]), now, id, path, state)
 	if err != nil {
 		return 0, err
 	}
@@ -160,16 +187,25 @@ func change(db *sql.DB, path string, args []string) (int64, error) {
 		return 0, err
 	}
 	if n == 0 {
+		if state == "done" {
+			var exists bool
+			if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND project_path=?)", id, path).Scan(&exists); err != nil {
+				return 0, err
+			}
+			if exists {
+				return 0, fmt.Errorf("Finish or revise remaining steps first: taskdeck plan %d", id)
+			}
+		}
 		return 0, fmt.Errorf("No task #%d in %s", id, path)
 	}
 	return id, nil
 }
 
 func read(db *sql.DB, path string) ([]task, error) {
-	rows, err := db.Query(`SELECT id,title,project,agent,state,note,updated,revision FROM tasks
+	rows, err := db.Query(`SELECT id,t.title,project,agent,state,note,updated,revision,coalesce(s.title,''),coalesce(s.result,'') FROM tasks t LEFT JOIN steps s ON s.task_id=t.id
  WHERE (?1='' OR project_path=?1) AND (state!='done' OR id IN (SELECT id FROM tasks WHERE (?1='' OR project_path=?1) AND state='done' ORDER BY revision DESC LIMIT 10))
  ORDER BY CASE state WHEN 'ask' THEN 0 WHEN 'work' THEN 1 WHEN 'defer' THEN 2 WHEN 'done' THEN 3 ELSE 4 END,
- CASE WHEN state IN ('done','cancel') THEN -revision ELSE id END`, path)
+ CASE WHEN state IN ('done','cancel') THEN -revision ELSE id END, s.position`, path)
 	if err != nil {
 		return nil, err
 	}
@@ -177,11 +213,18 @@ func read(db *sql.DB, path string) ([]task, error) {
 	var tasks []task
 	for rows.Next() {
 		var t task
-		if err := rows.Scan(&t.id, &t.title, &t.project, &t.agent, &t.state, &t.note, &t.updated, &t.revision); err != nil {
+		var s step
+		if err := rows.Scan(&t.id, &t.title, &t.project, &t.agent, &t.state, &t.note, &t.updated, &t.revision, &s.title, &s.result); err != nil {
 			return nil, err
 		}
 		t.title, t.project, t.agent, t.note = clean(t.title), clean(t.project), clean(t.agent), clean(t.note)
-		tasks = append(tasks, t)
+		if len(tasks) == 0 || tasks[len(tasks)-1].id != t.id {
+			tasks = append(tasks, t)
+		}
+		if s.title != "" {
+			last := &tasks[len(tasks)-1]
+			last.steps = append(last.steps, step{clean(s.title), clean(s.result)})
+		}
 	}
 	return tasks, rows.Err()
 }
@@ -212,22 +255,41 @@ func setup(home, agent string) error {
 	content := strings.ReplaceAll(skill, "~/.local/bin/taskdeck", command)
 	content = strings.ReplaceAll(content, `"Codex"`, strconv.Quote(agent))
 	existing, err := os.ReadFile(skillFile)
-	if os.IsNotExist(err) {
-		if err = os.WriteFile(skillFile, []byte(content), 0600); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return err
-	} else if string(existing) != content {
-		return fmt.Errorf("Existing skill differs: %s", skillFile)
 	}
-	rule := strings.ReplaceAll(strings.ReplaceAll(rules, "SKILL_PATH", skillRoot), "~/.local/bin/taskdeck", command)
+	// Homebrew resolves the executable to a different Caskroom path on each upgrade.
+	// Only migrate an exact generated block and a known unmodified skill.
+	template := strings.ReplaceAll(rules, "SKILL_PATH", skillRoot)
+	rule := strings.ReplaceAll(template, "~/.local/bin/taskdeck", command)
+	previousCommand := command
 	updated := string(data)
 	if !strings.Contains(updated, rule) {
 		if strings.Contains(updated, "## TaskDeck") {
-			return fmt.Errorf("Custom TaskDeck instructions found in %s", path)
+			before, after, _ := strings.Cut(template, "~/.local/bin/taskdeck")
+			_, rest, ok := strings.Cut(updated, before)
+			prior, _, found := strings.Cut(rest, after)
+			if !ok || !found || !strings.HasPrefix(prior, "'") || !strings.HasSuffix(prior, "'") || strings.ContainsAny(prior, "\r\n") {
+				return fmt.Errorf("Custom TaskDeck instructions found in %s", path)
+			}
+			previousCommand = prior
+			updated = strings.Replace(updated, before+prior+after, rule, 1)
+		} else {
+			updated += rule
 		}
-		updated += rule
+	}
+	if string(existing) != content {
+		if err == nil {
+			normalized := strings.ReplaceAll(string(existing), previousCommand, "~/.local/bin/taskdeck")
+			normalized = strings.ReplaceAll(normalized, strconv.Quote(agent), `"Codex"`)
+			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(normalized)))
+			if normalized != skill && digest != "dbd69eda11839f6e4b4447004bb8776dd27a14a535ba31a9c0e31ed78b5e17cf" && digest != "0788e923f2793e3f0bbbd71d5cced41c04256e472a199e5fd46f7160188e5b7f" {
+				return fmt.Errorf("Existing skill differs: %s", skillFile)
+			}
+		}
+		if err = os.WriteFile(skillFile, []byte(content), 0600); err != nil {
+			return err
+		}
 	}
 	if updated != string(data) {
 		if err = os.WriteFile(path, []byte(updated), 0600); err != nil {
@@ -334,6 +396,12 @@ func run(args []string) error {
 	}
 	defer db.Close()
 	switch args[0] {
+	case "plan", "step":
+		out, err := updatePlan(db, path, args)
+		if err == nil {
+			fmt.Println(out)
+		}
+		return err
 	case "add", "work", "ask", "todo", "defer", "done", "cancel":
 		id, err := change(db, path, args)
 		if err == nil {
@@ -341,6 +409,13 @@ func run(args []string) error {
 		}
 		return err
 	case "list", "watch", "all":
+		if args[0] == "list" && len(args) == 2 && args[1] == "--active" {
+			out, err := activeSummary(db, path)
+			if err == nil {
+				fmt.Print(out)
+			}
+			return err
+		}
 		if args[0] == "all" || (args[0] == "list" && len(args) == 2 && args[1] == "--all") {
 			path = ""
 		} else if len(args) != 1 {

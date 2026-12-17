@@ -93,16 +93,37 @@ The board uses the absolute directory path after resolving symlinks. Subdirector
 
 | Key | View |
 | --- | --- |
-| 1 | Needs your input |
-| 2 | In progress |
-| 3 | ToDo |
-| 4 | Last ten completed tasks |
-| 5 | Cancelled tasks, hidden in the default view |
+| 1 | NEEDS YOU |
+| 2 | IN PROGRESS |
+| 3 | TODO |
+| 4 | COMPLETED (last ten) |
+| 5 | CANCELLED (hidden by default) |
 | Esc | Return to the default view |
 | d | Toggle completed tasks |
+| p | Cycle plans between automatic, compact and detailed |
 | ↑ ↓ / j k | Scroll |
 | g / G | Jump to the top or bottom |
 | ? / q | Toggle help / quit |
+
+## Plans
+
+Run `taskdeck setup` again after upgrading and start a fresh agent session. The updated skills ask agents to plan larger tasks before starting and keep short requests simple.
+
+```sh
+id=$(taskdeck add "Refactor authentication" -a Codex --plan "Trace login" "Refactor" "Test")
+taskdeck step "$id" 1 "Found two token checks"
+taskdeck plan "$id" "Share the check" "Test expiry" "Run the suite"
+taskdeck plan "$id"
+taskdeck step "$id" 2 "Both paths use the same check"
+taskdeck step "$id" 3 "Expired tokens rejected"
+taskdeck step "$id" 4 "All tests passed" --done "Removed duplicate validation"
+```
+
+Use `--plan` last. The final `--done` flag saves the step result and closes the task together. Omit the summary to reuse the step result.
+
+The bar counts completed stages. ✓ shows a completed step with its result, ▶ marks the current step, and ○ marks upcoming work. When a question needs an answer, ⏸ marks the paused step. Press `p` until detailed mode to read long step titles in full. Each step number starts at 1 within its task. Repeating `plan` with titles replaces only the unfinished steps. Use `plan ID --clear` to drop remaining steps when the scope shrinks. Asking a question or postponing a task keeps its plan intact.
+
+By default, active plans are open and completed plans are hidden. Press `p` once to see just progress and the current step, twice to inspect all results, and again to restore automatic mode. Use `taskdeck plan ID` to inspect a plan even after a task leaves the recent list.
 
 ## CLI
 
@@ -116,6 +137,7 @@ taskdeck done "$id" "Regression tests passed"
 
 Use `taskdeck cancel ID "Reason"` to cancel a task. Use `work` to reopen it. The optional `-p` flag changes the display label only.
 
+- `taskdeck list --active` prints one line per in-progress task or question in the current directory, including its current step.
 - `taskdeck list` prints a snapshot. Add `--all` to include other projects.
 - `taskdeck all` opens the combined dashboard without enabling automatic tracking.
 - Set `TASKDECK_HOME` in both terminals to override `~/.local/share/taskdeck`. The database retains older completed entries.

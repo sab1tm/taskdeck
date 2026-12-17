@@ -12,6 +12,7 @@ import (
 )
 
 type model struct {
+	plans        planMode
 	path         string
 	db           *sql.DB
 	tasks        []task
@@ -56,6 +57,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.filter = int(v.String()[0] - '0')
 			m.offset = 0
+		case "p", "з":
+			m.plans = (m.plans + 1) % 3
 		case "?":
 			m.help = !m.help
 		case "esc":
@@ -106,7 +109,7 @@ func pair(left, right string, w int) string {
 	if gap < 1 {
 		return fit(left, w)
 	}
-	return left + strings.Repeat(" ", gap) + right
+	return left + panel.Render(strings.Repeat(" ", gap)) + right
 }
 func stamp(ts int64) string {
 	t := time.Unix(ts, 0)
@@ -120,11 +123,15 @@ var sections = []struct {
 	state, label, short string
 	color               lg.TerminalColor
 }{
-	{"ask", "Needs your input", "Ask", gold},
-	{"work", "In progress", "Work", mint},
-	{"defer", "ToDo", "ToDo", violet},
-	{"done", "Completed", "Done", muted},
-	{"cancel", "Cancelled", "Cancelled", lg.Color("#FF8E9D")},
+	{"ask", "NEEDS YOU", "Ask", gold},
+	{"work", "IN PROGRESS", "Work", mint},
+	{"defer", "TODO", "ToDo", violet},
+	{"done", "COMPLETED", "Done", muted},
+	{"cancel", "CANCELLED", "Cancelled", lg.Color("#FF8E9D")},
+}
+
+var statusIcons = map[string]string{
+	"ask": "◆", "work": "▶", "defer": "○", "done": "✓", "cancel": "×",
 }
 
 func (m model) card(t task, c lg.TerminalColor) []string {
@@ -132,13 +139,16 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	title, note := panel.Bold(true), panel
 	subdued := panel.Foreground(muted)
 	switch t.state {
+	case "defer":
+		note = subdued
 	case "ask":
 		note = panel.Foreground(gold).Bold(true)
 	case "done", "cancel":
 		title, note = subdued, subdued
 	}
 	// Keep metadata separate from wrapped task text.
-	id := ink(c, fmt.Sprintf("#%d", t.id))
+	marker := panel.Foreground(c).Bold(true)
+	id := marker.Render(fmt.Sprintf("#%d", t.id))
 	clock := stamp(t.updated)
 	grey := lg.Color("#7889A5")
 	agent := t.agent
@@ -148,10 +158,10 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	space := w - lg.Width(id) - lg.Width(clock) - 3
 	var lines []string
 	if space >= 5 {
-		left := id + "  " + ink(muted, fit(agent, space))
+		left := id + panel.Render("  ") + ink(muted, fit(agent, space))
 		lines = []string{pair(left, ink(grey, clock), w)}
 	} else {
-		lines = []string{fit(id+"  "+ink(muted, agent), w), ink(grey, clock)}
+		lines = []string{fit(id+panel.Render("  ")+ink(muted, agent), w), ink(grey, clock)}
 	}
 	appendWrapped := func(text string, style lg.Style) {
 		for _, part := range strings.Split(ansi.Wrap(text, w, ""), "\n") {
@@ -160,14 +170,29 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	}
 	appendWrapped(t.title, title)
 	if t.note != "" {
-		appendWrapped(t.note, note)
-	}
-	for i, s := range lines {
-		prefix := "  "
-		if i > 0 {
-			prefix = " " + ink(line, "│")
+		switch t.state {
+		case "ask":
+			lines = append(lines, "")
+			question := strings.TrimPrefix(t.note, "? ")
+			lines = append(lines, wrappedItem("? ", question, w, note, note)...)
+			if len(t.steps) > 0 {
+				lines = append(lines, "")
+			}
+		case "defer":
+			if !strings.EqualFold(t.note, t.title) {
+				lines = append(lines, wrappedItem("↳ ", t.note, w, subdued, subdued)...)
+			}
+		default:
+			appendWrapped(t.note, note)
 		}
-		lines[i] = prefix + " " + s
+	}
+	lines = append(lines, planLines(t, w, m.plans)...)
+	for i, s := range lines {
+		prefix := " " + ink(line, "│")
+		if i == 0 {
+			prefix = " " + marker.Render(statusIcons[t.state])
+		}
+		lines[i] = prefix + panel.Render(" ") + s
 	}
 	return lines
 }
@@ -210,7 +235,7 @@ func (m model) shortcuts() string {
 	for i, s := range sections {
 		label := s.short
 		if m.w < 44 {
-			label = []string{"?", "▶", "Ⅱ", "✓", "×"}[i]
+			label = statusIcons[s.state]
 		}
 		key := fmt.Sprintf("%d %s", i+1, label)
 		if m.w < 25 {
@@ -221,7 +246,7 @@ func (m model) shortcuts() string {
 		}
 		keys = append(keys, ink(s.color, key))
 	}
-	return " " + strings.Join(keys, "  ")
+	return " " + strings.Join(keys, panel.Render("  "))
 }
 
 func (m model) page() int { return max(1, m.h-4) }
@@ -274,7 +299,7 @@ func (m model) View() string {
 		}
 		if m.help {
 			title = "TaskDeck keys"
-			detail = "1–5  Filter tasks\nd  Toggle completed\n↑↓  Scroll   q  Quit\nEsc  Back"
+			detail = "1–5  Filter tasks\nd  Toggle completed\np  Cycle plans\n↑↓  Scroll   q  Quit\nEsc  Back"
 		}
 		box := panel.Border(lg.RoundedBorder()).BorderForeground(line).BorderBackground(bg).Padding(1, 2).Align(lg.Center)
 		message := panel.Bold(true).Foreground(violet).Render(title) + "\n" + ink(muted, detail)
@@ -290,8 +315,17 @@ func (m model) View() string {
 		rows = append(rows, "")
 	}
 	help := " Esc back  ↑↓ scroll  q quit"
+	for _, t := range m.tasks {
+		if len(t.steps) > 0 && t.state != "cancel" {
+			help = " p plans  Esc back  q quit"
+			if m.w >= 42 {
+				help = " p plans: " + []string{"auto", "compact", "all"}[m.plans] + "  Esc back  q quit"
+			}
+			break
+		}
+	}
 	if m.w < 30 {
-		help = " Esc back  q quit"
+		help = " p plan  Esc  q"
 	}
 	pos := ""
 	if len(body) > m.page() {
@@ -300,7 +334,7 @@ func (m model) View() string {
 	if empty && !m.help && m.filter == 0 && m.page() >= 6 && m.w >= 24 {
 		rows = append(rows, "", pair("", ink(violet, "? "), m.w))
 	} else {
-		rows = append(rows, m.shortcuts(), ink(muted, pair(help, pos+" ?", m.w-1)))
+		rows = append(rows, m.shortcuts(), pair(ink(muted, help), ink(muted, pos+" ?"), m.w-1))
 	}
 	for i, s := range rows {
 		if i != 0 {

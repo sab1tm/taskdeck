@@ -181,11 +181,11 @@ func TestDeferred(t *testing.T) {
 		runCommand("done", runCommand("add", "Тест"), "готово")
 	}
 	s := render()
-	if !strings.Contains(s, "0 active") || !strings.Contains(s, "ToDo (1)") || !strings.Contains(s, "После релиза") || strings.Index(s, "ToDo") > strings.Index(s, "Completed") {
+	if !strings.Contains(s, "0 active") || !strings.Contains(s, "TODO (1)") || !strings.Contains(s, "После релиза") || strings.Index(s, "TODO") > strings.Index(s, "COMPLETED") {
 		t.Fatal(s)
 	}
 	runCommand("work", id, "Продолжаю")
-	if s = render(); strings.Contains(s, "ToDo (1)") || !strings.Contains(s, "1 active") || !strings.Contains(s, "Продолжаю") {
+	if s = render(); strings.Contains(s, "TODO (1)") || !strings.Contains(s, "1 active") || !strings.Contains(s, "Продолжаю") {
 		t.Fatal(s)
 	}
 }
@@ -277,11 +277,57 @@ func TestWrappedCardColors(t *testing.T) {
 func TestCardMetadata(t *testing.T) {
 	for _, width := range []int{30, 54, 80} {
 		m := model{path: "/repo", w: width}
-		item := task{id: 16, agent: "Codex", updated: time.Now().Unix(), title: "Название", note: "Пояснение"}
+		item := task{id: 16, state: "done", agent: "Codex", updated: time.Now().Unix(), title: "Название", note: "Пояснение"}
 		lines := m.card(item, muted)
 		header := ansi.Strip(lines[0])
 		if len(lines) != 3 || !strings.Contains(header, "#16  Codex") || !strings.HasSuffix(header, stamp(item.updated)) || ansi.StringWidth(header) != width {
 			t.Fatal(lines)
+		}
+	}
+}
+
+func TestWaitingCard(t *testing.T) {
+	old := lg.ColorProfile()
+	lg.SetColorProfile(termenv.TrueColor)
+	defer lg.SetColorProfile(old)
+	item := task{id: 25, agent: "Claude", state: "ask", title: "Сверка очереди", note: "Какие задачи переносим в main?", steps: []step{
+		{"Проверить конфликты и тесты для длинного названия шага", ""},
+		{"Проверить исправление", ""}, {"Согласовать изменения", ""}, {"Обновить очередь", ""},
+	}}
+	for _, width := range []int{25, 40, 60} {
+		m := model{tasks: []task{item}, path: "/repo", w: width, h: 28}
+		raw := m.View()
+		out := ansi.Strip(raw)
+		for _, want := range []string{"NEEDS YOU (1)", "? Какие", "⏸ ", "░░░░", "0/4"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("missing %q in %s", want, out)
+			}
+		}
+		for _, s := range strings.Split(raw, "\n") {
+			if ansi.StringWidth(s) > width {
+				t.Fatal(s)
+			}
+			if strings.Contains(s, "\x1b[0m ") {
+				t.Fatalf("unpainted space: %q", s)
+			}
+		}
+		m.plans = detailed
+		if !strings.Contains(ansi.Strip(m.View()), "шага") {
+			t.Fatal("step lost in detailed mode")
+		}
+	}
+}
+
+func TestStatusMarkers(t *testing.T) {
+	for _, section := range sections {
+		for _, width := range []int{16, 25, 54} {
+			m := model{path: "/repo", w: width}
+			lines := m.card(task{id: 42, state: section.state, title: "Задача", agent: "Codex"}, section.color)
+			header := ansi.Strip(lines[0])
+			icon := statusIcons[section.state]
+			if ansi.StringWidth(icon) != 1 || !strings.HasPrefix(header, " "+icon+" #42") || ansi.StringWidth(header) > width || !strings.HasPrefix(ansi.Strip(lines[1]), " │ ") {
+				t.Fatal(header)
+			}
 		}
 	}
 }
