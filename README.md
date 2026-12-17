@@ -1,52 +1,41 @@
-# ◈ TaskDeck
+# TaskDeck
 
 A terminal dashboard for tasks shared with coding agents on macOS and Linux. Keep it beside your editor to see what needs an answer, what’s running, and what just finished.
 
-```text
- ◈ TaskDeck   1 waiting
- ~/Projects/atlas
- 1 Needs your input  1 ──────────────────────────
-   #8 Choose a release branch       Claude · 10:14
- │ Should the fix also go into 1.4?
- 2 In progress  1 ───────────────────────────────
-   #9 Check the CSV importer         Codex · 10:18
- │ Running the regression tests
- 3 ToDo  1 ─────────────────────────────────────
-   #7 Update the examples            Codex · 09:52
- 4 Completed  1 ────────────────────────────────
-   #6 Fix the date parser           Claude · 09:40
- │ Added a test for leap years
-```
+<p>
+  <img src="assets/board.svg" alt="TaskDeck overview with questions, active tasks, ToDo and completed work" width="49%">
+  <img src="assets/progress.svg" alt="In progress filter with the agent and update time on each card" width="49%">
+</p>
 
 TaskDeck stores tasks in a local SQLite database. Agents update it through the CLI. The dashboard does not read chats or send your data to a hosted service.
 
 ## Install
 
-Download the archive for your machine from [Releases](https://github.com/sab1tm/taskdeck/releases/latest).
+On macOS or Linux with Homebrew, run
 
-| Platform | Archive |
-| --- | --- |
-| macOS · Apple Silicon | [darwin_arm64](https://github.com/sab1tm/taskdeck/releases/latest/download/taskdeck_darwin_arm64.tar.gz) |
-| macOS · Intel | [darwin_amd64](https://github.com/sab1tm/taskdeck/releases/latest/download/taskdeck_darwin_amd64.tar.gz) |
-| Linux · x86-64 | [linux_amd64](https://github.com/sab1tm/taskdeck/releases/latest/download/taskdeck_linux_amd64.tar.gz) |
-| Linux · ARM64 | [linux_arm64](https://github.com/sab1tm/taskdeck/releases/latest/download/taskdeck_linux_arm64.tar.gz) |
-
-Compare the archive’s SHA-256 digest with `SHA256SUMS` from the same release. Extract your archive and run these commands from the directory containing the executable.
-
-```sh
-mkdir -p "$HOME/.local/bin"
-install -m 755 taskdeck "$HOME/.local/bin/taskdeck"
-export PATH="$HOME/.local/bin:$PATH"
-taskdeck version
+```bash
+brew install --cask sab1tm/tap/taskdeck
 ```
 
-Add the export to your shell profile if needed. You can also install from source with Go 1.25.5 or later.
+Update with `brew upgrade --cask taskdeck`.
 
-```sh
-go install github.com/sab1tm/taskdeck@latest
+Without Homebrew, run
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | sh
 ```
 
-## Connect an agent
+The script checks the SHA-256 digest and installs the latest release in `/usr/local/bin`. Run it again to update. Set `TASKDECK_INSTALL_DIR` to choose a different directory. You can also download the macOS or Linux archive for ARM64 or x86-64 from [Releases](https://github.com/sab1tm/taskdeck/releases).
+
+## Usage
+
+```bash
+taskdeck setup       # Connect detected agents once
+taskdeck             # Watch the current directory
+taskdeck --version
+```
+
+### Connect an agent
 
 Run `taskdeck setup` once to install skills for detected agents. It checks the commands on your PATH and the standard agent directories. To select an agent explicitly, use `taskdeck setup codex` or `taskdeck setup claude`. Use `taskdeck setup --all` for both.
 
@@ -90,8 +79,11 @@ Use `taskdeck cancel ID "Reason"` to cancel a task. Use `work` to reopen it. The
 
 - `taskdeck list` prints a snapshot. Add `--all` to include other projects.
 - `taskdeck all` opens the combined dashboard without enabling automatic tracking.
-- `taskdeck rex` optionally opens a right split in Rex. Pass `--block ID` to select a pane explicitly.
 - Set `TASKDECK_HOME` in both terminals to override `~/.local/share/taskdeck`. The database retains older completed entries.
+
+## Rex
+
+In [Rex](https://www.superlogical.com/rex), run `taskdeck rex` to open the board on the right without moving focus. Pass `--block ID` to choose a pane. If you already have a split, run `taskdeck` directly in it.
 
 ## Development
 
@@ -102,4 +94,4 @@ CGO_ENABLED=0 go build -o taskdeck .
 ./scripts/build.sh
 ```
 
-The build script produces four archives and SHA-256 checksums in `dist/`. The UI uses Bubble Tea and Lip Gloss. SQLite runs without a C toolchain.
+The build script uses GoReleaser v2 to produce four snapshot archives and `checksums.txt` in `dist/`. A `v*` tag triggers GitHub Actions to test the code, set the binary version from the tag, publish GitHub releases and update the Homebrew cask. The UI uses Bubble Tea and Lip Gloss. SQLite runs without a C toolchain.

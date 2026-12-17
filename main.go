@@ -25,7 +25,7 @@ var rules string
 //go:embed skills/taskdeck/SKILL.md
 var skill string
 
-const version = "0.1.0"
+var version = "dev"
 
 const usage = `taskdeck [watch | active | all | list [--all] | rex [--block ID]]
 taskdeck add "Title" [-p project] [-a agent]
@@ -259,7 +259,7 @@ func run(args []string) error {
 		fmt.Println(usage)
 		return nil
 	case "version", "--version", "-v":
-		fmt.Println("TaskDeck", version)
+		fmt.Println("taskdeck", version)
 		return nil
 	case "setup":
 		if len(args) > 2 {

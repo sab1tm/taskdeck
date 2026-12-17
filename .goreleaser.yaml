@@ -1,0 +1,50 @@
+version: 2
+project_name: taskdeck
+
+builds:
+  - main: .
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [README.md, assets/*.svg]
+
+changelog:
+  sort: asc
+  abbrev: 7
+  filters:
+    exclude: ["^Merge"]
+
+checksum:
+  name_template: checksums.txt
+
+homebrew_casks:
+  - name: taskdeck
+    repository:
+      owner: sab1tm
+      name: homebrew-tap
+      git:
+        url: git@github.com:sab1tm/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_KEY }}"
+    homepage: https://github.com/sab1tm/taskdeck
+    description: Terminal dashboard for coding agent tasks
+
+release:
+  footer: |
+    ## Update
+
+    ```bash
+    brew upgrade --cask taskdeck
+    ```
+
+    Without Homebrew, run the install script again:
+
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | sh
+    ```

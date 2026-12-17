@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 548" width="1000" height="1096">
+<rect width="500" height="548" rx="10" fill="#0e1117"/>
+<g font-family="Menlo,DejaVu Sans Mono,monospace" font-size="16" xml:space="preserve">
+<rect x="10" y="10" width="10" height="22" fill="#b7a3ff"/>
+<rect x="20" y="10" width="100" height="22" fill="#b7a3ff"/>
+<text x="20" y="27" fill="#0e1117" font-weight="700" textLength="100" lengthAdjust="spacingAndGlyphs">◈ TaskDeck</text>
+<rect x="120" y="10" width="10" height="22" fill="#b7a3ff"/>
+<rect x="130" y="10" width="110" height="22" fill="#1b2333"/>
+<text x="130" y="27" fill="#ffc36b" font-weight="400" textLength="110" lengthAdjust="spacingAndGlyphs">  1 waiting</text>
+<rect x="240" y="10" width="250" height="22" fill="#1b2333"/>
+<text x="10" y="49" fill="#93a3bd" font-weight="400" textLength="170" lengthAdjust="spacingAndGlyphs"> ~/Projects/atlas</text>
+<text x="10" y="71" fill="#74dfbe" font-weight="700" textLength="170" lengthAdjust="spacingAndGlyphs"> In progress (2) </text>
+<text x="180" y="71" fill="#384960" font-weight="400" textLength="300" lengthAdjust="spacingAndGlyphs">──────────────────────────────</text>
+<text x="40" y="93" fill="#74dfbe" font-weight="400" textLength="20" lengthAdjust="spacingAndGlyphs">#9</text>
+<text x="80" y="93" fill="#93a3bd" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">Codex</text>
+<text x="440" y="93" fill="#7889a5" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">10:18</text>
+<text x="20" y="115" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="40" y="115" fill="#bcbec3" font-weight="700" textLength="220" lengthAdjust="spacingAndGlyphs">Check the CSV importer</text>
+<text x="20" y="137" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="40" y="137" fill="#bcbec3" font-weight="400" textLength="280" lengthAdjust="spacingAndGlyphs">Running the regression tests</text>
+<text x="40" y="159" fill="#74dfbe" font-weight="400" textLength="30" lengthAdjust="spacingAndGlyphs">#10</text>
+<text x="90" y="159" fill="#93a3bd" font-weight="400" textLength="60" lengthAdjust="spacingAndGlyphs">Claude</text>
+<text x="440" y="159" fill="#7889a5" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">10:16</text>
+<text x="20" y="181" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="40" y="181" fill="#bcbec3" font-weight="700" textLength="240" lengthAdjust="spacingAndGlyphs">Update the release notes</text>
+<text x="20" y="203" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="40" y="203" fill="#bcbec3" font-weight="400" textLength="370" lengthAdjust="spacingAndGlyphs">Collecting changes since the last tag</text>
+<text x="20" y="511" fill="#ffc36b" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">1 Ask</text>
+<rect x="90" y="494" width="60" height="22" fill="#74dfbe"/>
+<text x="90" y="511" fill="#0e1117" font-weight="400" textLength="60" lengthAdjust="spacingAndGlyphs">2 Work</text>
+<text x="170" y="511" fill="#b7a3ff" font-weight="400" textLength="60" lengthAdjust="spacingAndGlyphs">3 ToDo</text>
+<text x="250" y="511" fill="#93a3bd" font-weight="400" textLength="60" lengthAdjust="spacingAndGlyphs">4 Done</text>
+<text x="330" y="511" fill="#ff8e9d" font-weight="400" textLength="110" lengthAdjust="spacingAndGlyphs">5 Cancelled</text>
+<text x="10" y="533" fill="#93a3bd" font-weight="400" textLength="470" lengthAdjust="spacingAndGlyphs"> Esc back  ↑↓ scroll  q quit                  ?</text>
+</g></svg>
