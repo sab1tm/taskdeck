@@ -1,0 +1,307 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	lg "github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+type model struct {
+	path         string
+	db           *sql.DB
+	tasks        []task
+	w, h, offset int
+	hidden, help bool
+	filter       int
+	savedOffset  int
+	err          error
+}
+
+type tick struct{}
+
+func (m model) Init() tea.Cmd {
+	return tea.Tick(600*time.Millisecond, func(time.Time) tea.Msg { return tick{} })
+}
+func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = v.Width, v.Height
+	case tick:
+		tasks, err := read(m.db, m.path)
+		m.err = err
+		if err == nil {
+			var latest int64
+			for _, t := range m.tasks {
+				latest = max(latest, t.revision)
+			}
+			for _, t := range tasks {
+				if t.state == "ask" && t.revision > latest && m.filter <= 1 {
+					m.offset = 0
+				}
+			}
+			m.tasks = tasks
+		}
+		cmd = m.Init()
+	case tea.KeyMsg:
+		switch v.String() {
+		case "1", "2", "3", "4", "5":
+			if m.filter == 0 {
+				m.savedOffset = m.offset
+			}
+			m.filter = int(v.String()[0] - '0')
+			m.offset = 0
+		case "?":
+			m.help = !m.help
+		case "esc":
+			m.help = false
+			if m.filter != 0 {
+				m.offset = m.savedOffset
+				m.filter = 0
+			}
+		case "q", "й", "ctrl+c":
+			return m, tea.Quit
+		case "down", "j":
+			m.offset++
+		case "up", "k":
+			m.offset--
+		case "pgdown":
+			m.offset += m.page()
+		case "pgup":
+			m.offset -= m.page()
+		case "g", "home":
+			m.offset = 0
+		case "G", "end":
+			m.offset = len(m.body())
+		case "d", "в":
+			if m.filter == 0 {
+				m.hidden = !m.hidden
+			}
+		}
+	}
+	m.offset = max(0, min(m.offset, len(m.body())-m.page()))
+	return m, cmd
+}
+
+const (
+	bg     = lg.Color("#0E1117")
+	mint   = lg.Color("#74DFBE")
+	gold   = lg.Color("#FFC46B")
+	violet = lg.Color("#B7A4FF")
+	muted  = lg.Color("#94A3BD")
+	line   = lg.Color("#394960")
+)
+
+var panel = lg.NewStyle().Background(bg).Foreground(lg.Color("#BCBEC4"))
+
+func ink(c lg.TerminalColor, s string) string { return panel.Foreground(c).Render(s) }
+func bold(s string) string                    { return panel.Bold(true).Render(s) }
+
+func fit(s string, w int) string { return ansi.Truncate(s, max(0, w), "…") }
+func pair(left, right string, w int) string {
+	gap := w - lg.Width(left) - lg.Width(right)
+	if gap < 1 {
+		return fit(left, w)
+	}
+	return left + strings.Repeat(" ", gap) + right
+}
+func stamp(ts int64) string {
+	t := time.Unix(ts, 0)
+	if t.Format("20060102") == time.Now().Format("20060102") {
+		return t.Format("15:04")
+	}
+	return t.Format("02 Jan 15:04")
+}
+
+var sections = []struct {
+	state, label, short string
+	color               lg.TerminalColor
+}{
+	{"ask", "Needs your input", "Ask", gold},
+	{"work", "In progress", "Work", mint},
+	{"defer", "ToDo", "ToDo", violet},
+	{"done", "Completed", "Done", muted},
+	{"cancel", "Cancelled", "Cancelled", lg.Color("#FF8E9D")},
+}
+
+func (m model) card(t task, c lg.TerminalColor) []string {
+	w := max(1, m.w-3)
+	title := bold(t.title)
+	note := t.note
+	if t.state == "ask" {
+		note = panel.Foreground(gold).Bold(true).Render(note)
+	}
+	if t.state == "done" || t.state == "cancel" {
+		title = ink(muted, t.title)
+		note = ink(muted, note)
+	}
+	text := ink(c, fmt.Sprintf("#%d ", t.id)) + title
+	meta := t.agent + " · " + stamp(t.updated)
+	if m.path == "" {
+		meta = t.project + " · " + meta
+	}
+	lines := strings.Split(ansi.Wrap(text, w, ""), "\n")
+	last := len(lines) - 1
+	if t.note != "" {
+		lines = append(lines, strings.Split(ansi.Wrap(note, w, ""), "\n")...)
+	}
+	if lg.Width(lines[last])+lg.Width(meta)+2 > w {
+		last = len(lines) - 1
+	}
+	if lg.Width(lines[last])+lg.Width(meta)+2 <= w {
+		lines[last] = pair(lines[last], ink(muted, meta), w)
+	} else {
+		lines = append(lines, strings.Split(ansi.Wrap(ink(muted, meta), w, ""), "\n")...)
+	}
+	for i, s := range lines {
+		prefix := "  "
+		if i > 0 {
+			prefix = " " + ink(line, "│")
+		}
+		lines[i] = prefix + " " + s
+	}
+	return lines
+}
+
+func (m model) body() []string {
+	var rows []string
+	for i, section := range sections {
+		if m.filter != 0 && m.filter != i+1 {
+			continue
+		}
+		if m.filter == 0 && (section.state == "cancel" || m.hidden && section.state == "done") {
+			continue
+		}
+		var items []task
+		for _, t := range m.tasks {
+			if t.state == section.state {
+				items = append(items, t)
+			}
+		}
+		if len(items) == 0 && m.filter == 0 {
+			continue
+		}
+		heading := fmt.Sprintf(" %d %s  %d ", i+1, section.label, len(items))
+		rows = append(rows, panel.Foreground(section.color).Bold(true).Render(heading)+ink(line, strings.Repeat("─", max(0, m.w-lg.Width(heading)-1))))
+		if len(items) == 0 {
+			rows = append(rows, ink(muted, "   No tasks"))
+		}
+		for _, t := range items {
+			rows = append(rows, m.card(t, section.color)...)
+		}
+	}
+	if len(rows) == 0 {
+		return []string{"", "   No tasks"}
+	}
+	return rows
+}
+
+func (m model) shortcuts() string {
+	var keys []string
+	for i, s := range sections {
+		label := s.short
+		if m.w < 44 {
+			label = []string{"?", "▶", "Ⅱ", "✓", "×"}[i]
+		}
+		key := fmt.Sprintf("%d %s", i+1, label)
+		if m.w < 25 {
+			key = fmt.Sprint(i + 1)
+		}
+		if m.filter == i+1 {
+			key = lg.NewStyle().Reverse(true).Render(key)
+		}
+		keys = append(keys, ink(s.color, key))
+	}
+	return " " + strings.Join(keys, "  ")
+}
+
+func (m model) page() int { return max(1, m.h-4) }
+func (m model) location() string {
+	if m.path == "" {
+		return "All projects"
+	}
+	return clean(m.path)
+}
+
+func (m model) View() string {
+	if m.w < 13 || m.h < 5 {
+		return fit("TaskDeck", m.w)
+	}
+	ask, work := 0, 0
+	for _, t := range m.tasks {
+		switch t.state {
+		case "ask":
+			ask++
+		case "work":
+			work++
+		}
+	}
+	status := fmt.Sprintf("%d active", work)
+	color := muted
+	if ask > 0 {
+		status = fmt.Sprintf("%d waiting", ask)
+		color = gold
+	}
+	if m.err != nil {
+		status = "Offline"
+		color = gold
+	}
+	badge := lg.NewStyle().Bold(true).Foreground(bg).Background(mint).Padding(0, 1).Render("◈ TaskDeck")
+	bar := panel.Background(lg.Color("#1B2333")).Foreground(color)
+	width := m.w - lg.Width(badge)
+	header := badge + bar.Width(width).Render(fit("  "+status, width))
+	rows := []string{header, ink(muted, " "+ansi.TruncateLeft(m.location(), lg.Width(m.location())-m.w+3, "…"))}
+	body := m.body()
+	empty := len(body) == 2 && strings.TrimSpace(ansi.Strip(body[1])) == "No tasks"
+	if (empty || m.help) && m.page() >= 6 && m.w >= 24 {
+		title, detail := "No tasks yet", "Watching for tasks"
+		if m.filter > 0 {
+			title = sections[m.filter-1].label
+			detail = "No tasks here"
+		}
+		if m.hidden && m.filter == 0 {
+			title = "No active tasks"
+			detail = "d  Show completed"
+		}
+		if m.help {
+			title = "TaskDeck keys"
+			detail = "1–5  Filter tasks\nd  Toggle completed\n↑↓  Scroll   q  Quit\nEsc  Back"
+		}
+		box := panel.Border(lg.RoundedBorder()).BorderForeground(line).BorderBackground(bg).Padding(1, 2).Align(lg.Center)
+		message := panel.Bold(true).Foreground(mint).Render(title) + "\n" + ink(muted, detail)
+		card := box.Render(message)
+		if lg.Width(card) <= m.w && lg.Height(card) <= m.page() {
+			body = strings.Split(lg.Place(m.w, m.page(), lg.Center, lg.Center, card, lg.WithWhitespaceBackground(bg)), "\n")
+		}
+	}
+	start := min(m.offset, max(0, len(body)-m.page()))
+	end := min(len(body), start+m.page())
+	rows = append(rows, body[start:end]...)
+	for len(rows) < m.h-2 {
+		rows = append(rows, "")
+	}
+	help := " Esc back  ↑↓ scroll  q quit"
+	if m.w < 30 {
+		help = " Esc back  q quit"
+	}
+	pos := ""
+	if len(body) > m.page() {
+		pos = fmt.Sprintf("%d/%d", end, len(body))
+	}
+	if empty && !m.help && m.filter == 0 && m.page() >= 6 && m.w >= 24 {
+		rows = append(rows, "", pair("", ink(violet, "? "), m.w))
+	} else {
+		rows = append(rows, m.shortcuts(), ink(muted, pair(help, pos+" ?", m.w-1)))
+	}
+	for i, s := range rows {
+		if i != 0 {
+			rows[i] = panel.Width(m.w).Render(fit(s, m.w))
+		}
+	}
+	return strings.Join(rows, "\n")
+}

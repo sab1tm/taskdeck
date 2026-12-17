@@ -1,0 +1,240 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestBoard(t *testing.T) {
+	db, err := openDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	results := make(chan error, 14)
+	for range 14 {
+		go func() {
+			_, err := change(db, "/a", []string{"add", "Название задачи", "-p", "Проект", "-a", "Codex"})
+			results <- err
+		}()
+	}
+	for range 14 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	update := func(state string, id int) {
+		t.Helper()
+		if _, err := change(db, "/a", []string{state, fmt.Sprint(id), "Какой проект?"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 12; i > 0; i-- {
+		update("done", i)
+	}
+	update("ask", 14)
+	tasks, err := read(db, "/a")
+	if err != nil || len(tasks) != 12 || tasks[0].id != 14 || tasks[1].id != 13 || tasks[2].id != 1 || tasks[11].id != 10 {
+		t.Fatal(tasks, err)
+	}
+	for _, w := range []int{16, 24, 32, 52, 100} {
+		m := model{w: w, h: 30, tasks: tasks}
+		s := ansi.Strip(m.View())
+		if !strings.Contains(s, "Какой") || !strings.Contains(s, "TaskDeck") || strings.Count(s, "\n") != 29 {
+			t.Fatal(s)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			if ansi.StringWidth(line) > w {
+				t.Fatal(line)
+			}
+		}
+	}
+	update("work", 14)
+	tasks, err = read(db, "/a")
+	if err != nil || tasks[0].id != 13 {
+		t.Fatal(tasks, err)
+	}
+}
+func TestSetup(t *testing.T) {
+	home := t.TempDir()
+	for range 2 {
+		if err := setup(home, "Codex"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPathsAndMigration(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", filepath.Join(dir, "board.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`CREATE TABLE tasks(id INTEGER PRIMARY KEY,title TEXT,project TEXT,agent TEXT,state TEXT,note TEXT,updated INTEGER,revision INTEGER);
+ INSERT INTO tasks VALUES(1,'old','api','Codex','done','',1,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := openDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a, b := "/one/api", "/two/api"
+	id, err := change(db, a, []string{"add", "Первая", "-p", "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = change(db, b, []string{"done", fmt.Sprint(id), "wrong"}); err == nil {
+		t.Fatal("cross-project update")
+	}
+	if _, err = change(db, a, []string{"done", fmt.Sprint(id), "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 12 {
+		n, err := change(db, b, []string{"add", "Вторая"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = change(db, b, []string{"done", fmt.Sprint(n), "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, count := range map[string]int{a: 1, b: 10, a + "/sub": 0, "": 10} {
+		rows, err := read(db, p)
+		if err != nil || len(rows) != count {
+			t.Fatal(p, rows, err)
+		}
+	}
+	var title string
+	if err = db.QueryRow("SELECT title FROM tasks WHERE project_path IS NULL").Scan(&title); err != nil || title != "old" {
+		t.Fatal(title, err)
+	}
+}
+func TestLocation(t *testing.T) {
+	for _, w := range []int{20, 60} {
+		m := model{path: "/Users/test/Projects/taskdeck", w: w, h: 20}
+		if !strings.Contains(ansi.Strip(m.View()), "/taskdeck") {
+			t.Fatal(m.View())
+		}
+	}
+}
+
+func TestPanelLifetime(t *testing.T) {
+	d := t.TempDir()
+	check := func(path string, want bool) {
+		t.Helper()
+		got, err := active(d, path)
+		if err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	check("/a", false)
+	a, err := registerPanel(d, "/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := registerPanel(d, "/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("/a", true)
+	check("/b", false)
+	a.Close()
+	check("/a", true)
+	b.Close()
+	check("/a", false)
+}
+
+func TestDeferred(t *testing.T) {
+	db, err := openDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	runCommand := func(args ...string) string {
+		id, err := change(db, "/a", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(id)
+	}
+	render := func() string {
+		tasks, err := read(db, "/a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ansi.Strip(model{tasks: tasks, w: 70, h: 40}.View())
+	}
+	id := runCommand("add", "Проверка")
+	runCommand("defer", id, "После релиза")
+	for range 12 {
+		runCommand("done", runCommand("add", "Тест"), "готово")
+	}
+	s := render()
+	if !strings.Contains(s, "0 active") || !strings.Contains(s, "ToDo  1") || !strings.Contains(s, "После релиза") || strings.Index(s, "ToDo") > strings.Index(s, "Completed") {
+		t.Fatal(s)
+	}
+	runCommand("work", id, "Продолжаю")
+	if s = render(); strings.Contains(s, "ToDo  1") || !strings.Contains(s, "1 active") || !strings.Contains(s, "Продолжаю") {
+		t.Fatal(s)
+	}
+}
+
+func TestCategoryKeys(t *testing.T) {
+	db, err := openDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i, state := range []string{"ask", "work", "todo", "done", "cancel"} {
+		id, err := change(db, "/a", []string{"add", fmt.Sprintf("Item%d", i+1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := change(db, "/a", []string{state, fmt.Sprint(id), "Причина"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := read(db, "/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := model{path: "/a", tasks: tasks, w: 54, h: 30}
+	original := m.View()
+	if strings.Contains(original, "Item5") || !strings.Contains(original, "Item3") {
+		t.Fatal(original)
+	}
+	for key := '1'; key <= '5'; key++ {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+		m = next.(model)
+		if s := m.View(); strings.Count(s, "Item") != 1 || !strings.Contains(s, "Item"+string(key)) {
+			t.Fatal(s)
+		}
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil || next.View() != original {
+		t.Fatal(next.View())
+	}
+}
+
+func TestEmptyBoard(t *testing.T) {
+	for _, w := range []int{13, 24, 40, 80} {
+		m := model{w: w, h: 25, path: "/tmp/demo"}
+		view := ansi.Strip(m.View())
+		if w >= 24 && !strings.Contains(view, "Watching for tasks") {
+			t.Fatal(view)
+		}
+		for _, line := range strings.Split(view, "\n") {
+			if ansi.StringWidth(line) > w {
+				t.Fatal(w, line)
+			}
+		}
+	}
+}

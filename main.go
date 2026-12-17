@@ -1,0 +1,376 @@
+package main
+
+import (
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed rules.md
+var rules string
+
+//go:embed skills/taskdeck/SKILL.md
+var skill string
+
+const version = "0.1.0"
+
+const usage = `taskdeck [watch | active | all | list [--all] | rex [--block ID]]
+taskdeck add "Title" [-p project] [-a agent]
+taskdeck work|ask|todo|defer|done|cancel ID "Text"
+taskdeck setup [codex|claude|--all]
+taskdeck version`
+
+type task struct {
+	id, updated, revision              int64
+	title, project, agent, state, note string
+}
+
+func openDB(dir string) (*sql.DB, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(filepath.Join(dir, "board.sqlite3"))
+	if err != nil {
+		return nil, err
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(10000)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func migrate(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS tasks(
+ id INTEGER PRIMARY KEY,title TEXT,project TEXT,agent TEXT,state TEXT,note TEXT,updated INTEGER,revision INTEGER, project_path TEXT)`)
+	if err != nil {
+		return err
+	}
+	var found int
+	if err = tx.QueryRow("SELECT count(*) FROM pragma_table_info('tasks') WHERE name='project_path'").Scan(&found); err != nil {
+		return err
+	}
+	if found == 0 {
+		if _, err = tx.Exec("ALTER TABLE tasks ADD COLUMN project_path TEXT"); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("CREATE INDEX IF NOT EXISTS tasks_path_state ON tasks(project_path,state,revision)"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func launchDir() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(cwd)
+}
+
+func clean(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+}
+
+func change(db *sql.DB, path string, args []string) (int64, error) {
+	const rev = "(SELECT COALESCE(MAX(revision),0)+1 FROM tasks)"
+	now := time.Now().Unix()
+	invalid := errors.New(usage)
+	if args[0] == "add" {
+
+		project, agent, title := filepath.Base(path), "Me", ""
+		for i := 1; i < len(args); i++ {
+			key, val, eq := strings.Cut(args[i], "=")
+			switch key {
+			case "-p", "--project", "-a", "--agent":
+				if !eq {
+					i++
+					if i >= len(args) {
+						return 0, invalid
+					}
+					val = args[i]
+				}
+				if key == "-p" || key == "--project" {
+					project = clean(val)
+				} else {
+					agent = clean(val)
+				}
+			default:
+				if title != "" {
+					return 0, invalid
+				}
+				title = clean(args[i])
+			}
+		}
+		if title == "" {
+			return 0, invalid
+		}
+		r, err := db.Exec("INSERT INTO tasks(project_path,title,project,agent,state,note,updated,revision) VALUES(?,?,?,?,'work','',?,"+rev+")", path, title, project, agent, now)
+		if err != nil {
+			return 0, err
+		}
+		return r.LastInsertId()
+	}
+	if len(args) != 3 || clean(args[2]) == "" {
+		return 0, invalid
+	}
+	id, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil {
+		return 0, invalid
+	}
+	state := args[0]
+	if state == "todo" {
+		state = "defer"
+	}
+	r, err := db.Exec("UPDATE tasks SET state=?,note=?,updated=?,revision="+rev+" WHERE id=? AND project_path=?", state, clean(args[2]), now, id, path)
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, fmt.Errorf("No task #%d in %s", id, path)
+	}
+	return id, nil
+}
+
+func read(db *sql.DB, path string) ([]task, error) {
+	rows, err := db.Query(`SELECT id,title,project,agent,state,note,updated,revision FROM tasks
+ WHERE (?1='' OR project_path=?1) AND (state!='done' OR id IN (SELECT id FROM tasks WHERE (?1='' OR project_path=?1) AND state='done' ORDER BY revision DESC LIMIT 10))
+ ORDER BY CASE state WHEN 'ask' THEN 0 WHEN 'work' THEN 1 WHEN 'defer' THEN 2 WHEN 'done' THEN 3 ELSE 4 END,
+ CASE WHEN state IN ('done','cancel') THEN -revision ELSE id END`, path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tasks []task
+	for rows.Next() {
+		var t task
+		if err := rows.Scan(&t.id, &t.title, &t.project, &t.agent, &t.state, &t.note, &t.updated, &t.revision); err != nil {
+			return nil, err
+		}
+		t.title, t.project, t.agent, t.note = clean(t.title), clean(t.project), clean(t.agent), clean(t.note)
+		tasks = append(tasks, t)
+	}
+	return tasks, rows.Err()
+}
+
+func setup(home, agent string) error {
+	file := map[string]string{"Codex": ".codex/AGENTS.md", "Claude": ".claude/CLAUDE.md"}[agent]
+	if file == "" {
+		return errors.New(usage)
+	}
+	path := filepath.Join(home, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	skillRoot := filepath.Join(filepath.Dir(file), "skills")
+	skillFile := filepath.Join(home, skillRoot, "taskdeck", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skillFile), 0700); err != nil {
+		return err
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	command := "'" + strings.ReplaceAll(bin, "'", "'\"'\"'") + "'"
+	content := strings.ReplaceAll(skill, "~/.local/bin/taskdeck", command)
+	content = strings.ReplaceAll(content, `"Codex"`, strconv.Quote(agent))
+	existing, err := os.ReadFile(skillFile)
+	if os.IsNotExist(err) {
+		if err = os.WriteFile(skillFile, []byte(content), 0600); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if string(existing) != content {
+		return fmt.Errorf("Existing skill differs: %s", skillFile)
+	}
+	rule := strings.ReplaceAll(strings.ReplaceAll(rules, "SKILL_PATH", skillRoot), "~/.local/bin/taskdeck", command)
+	updated := string(data)
+	if !strings.Contains(updated, rule) {
+		if strings.Contains(updated, "## TaskDeck") {
+			return fmt.Errorf("Custom TaskDeck instructions found in %s", path)
+		}
+		updated += rule
+	}
+	if updated != string(data) {
+		if err = os.WriteFile(path, []byte(updated), 0600); err != nil {
+			return err
+		}
+	}
+	fmt.Println(skillFile)
+	fmt.Println(path)
+	return nil
+}
+
+func run(args []string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	path, err := launchDir()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		args = []string{"watch"}
+		if !term.IsTerminal(os.Stdout.Fd()) {
+			args[0] = "list"
+		}
+	}
+	switch args[0] {
+	case "help", "--help", "-h":
+		fmt.Println(usage)
+		return nil
+	case "version", "--version", "-v":
+		fmt.Println("TaskDeck", version)
+		return nil
+	case "setup":
+		if len(args) > 2 {
+			return errors.New(usage)
+		}
+		target := ""
+		if len(args) == 2 {
+			target = strings.ToLower(args[1])
+			if target != "codex" && target != "claude" && target != "--all" {
+				return errors.New(usage)
+			}
+		}
+		installed := false
+		for _, agent := range []string{"Codex", "Claude"} {
+			name := strings.ToLower(agent)
+			if target == "" {
+				_, lookupErr := exec.LookPath(name)
+				_, dirErr := os.Stat(filepath.Join(home, "."+name))
+				if lookupErr != nil && dirErr != nil {
+					continue
+				}
+			} else if target != "--all" && target != name {
+				continue
+			}
+			if err := setup(home, agent); err != nil {
+				return err
+			}
+			installed = true
+		}
+		if !installed {
+			return errors.New("No agents detected. Run taskdeck setup codex or taskdeck setup claude.")
+		}
+		fmt.Println("Start a new agent session to load TaskDeck.")
+		return nil
+	case "rex":
+		block := os.Getenv("REX_BLOCK")
+		if len(args) == 3 && args[1] == "--block" {
+			block = args[2]
+		} else if len(args) != 1 {
+			return errors.New(usage)
+		}
+		if block == "" {
+			return errors.New("Run inside Rex or pass --block ID")
+		}
+		bin, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command("rex", "-s", block, "split", "-b", block, "-c", path, "--split=right", "--ratio", "30", "--focus=false", "--label", "TaskDeck", "--shell=none", "--", bin, "watch")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	dir := os.Getenv("TASKDECK_HOME")
+	if dir == "" {
+		dir = filepath.Join(home, ".local/share/taskdeck")
+	}
+	if args[0] == "active" {
+		ok, err := active(dir, path)
+		if err != nil {
+			return err
+		}
+		if ok {
+			fmt.Println("active")
+		} else {
+			fmt.Println("inactive")
+		}
+		return nil
+	}
+	db, err := openDB(dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	switch args[0] {
+	case "add", "work", "ask", "todo", "defer", "done", "cancel":
+		id, err := change(db, path, args)
+		if err == nil {
+			fmt.Println(id)
+		}
+		return err
+	case "list", "watch", "all":
+		if args[0] == "all" || (args[0] == "list" && len(args) == 2 && args[1] == "--all") {
+			path = ""
+		} else if len(args) != 1 {
+			return errors.New(usage)
+		}
+		tasks, err := read(db, path)
+		if err != nil {
+			return err
+		}
+		m := model{path: path, db: db, tasks: tasks, w: 80, h: 24}
+		if args[0] == "list" || (args[0] == "all" && !term.IsTerminal(os.Stdout.Fd())) {
+			fmt.Println(m.location())
+			fmt.Println(strings.Join(m.body(), "\n"))
+			return nil
+		}
+		if path != "" {
+			panel, err := registerPanel(dir, path)
+			if err != nil {
+				return err
+			}
+			defer panel.Close()
+		}
+		_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+		return err
+	}
+	return errors.New(usage)
+}
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,4 @@
+/taskdeck
+/dist/
+*.sqlite3*
+.DS_Store
