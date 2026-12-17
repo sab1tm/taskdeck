@@ -11,21 +11,60 @@ TaskDeck stores tasks in a local SQLite database. Agents update it through the C
 
 ## Install
 
-On macOS or Linux with Homebrew, run
+### Linux
+
+TaskDeck supports x86-64 and ARM64. Choose one installation method and use the same method for updates.
+
+#### Install without sudo
+
+You need `curl`, `tar` and either `sha256sum` or `shasum`. On Debian and Ubuntu these are available in the `curl`, `tar` and `coreutils` packages.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | TASKDECK_INSTALL_DIR="$HOME/.local/bin" sh
+export PATH="$HOME/.local/bin:$PATH"
+taskdeck --version
+```
+
+If your shell does not already include `~/.local/bin` in `PATH`, add the export line to `~/.bashrc` or `~/.zshrc`. Run `taskdeck setup` once to connect your agents.
+
+#### Update without sudo
+
+Run the installer again with the same directory. It downloads the latest release for your CPU, verifies its SHA-256 checksum and replaces the executable. Your task database stays in place.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | TASKDECK_INSTALL_DIR="$HOME/.local/bin" sh
+"$HOME/.local/bin/taskdeck" --version
+```
+
+If you previously installed to `/usr/local/bin`, omit the `TASKDECK_INSTALL_DIR` assignment for both installation and updates. The installer may ask for sudo in that directory.
+
+#### Linux with Homebrew
+
+```bash
+# Install
+brew install --cask sab1tm/tap/taskdeck
+
+# Update
+brew update
+brew upgrade --cask taskdeck
+taskdeck --version
+```
+
+After updating, close running panels with `q` and start `taskdeck` again from the project directory. If the version looks old, use `type -a taskdeck` to check for multiple installations.
+
+### macOS
 
 ```bash
 brew install --cask sab1tm/tap/taskdeck
 ```
 
-Update with `brew upgrade --cask taskdeck`.
-
-Without Homebrew, run
+Update with `brew upgrade --cask taskdeck`. Without Homebrew, run the following command to install or update in `/usr/local/bin`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sab1tm/taskdeck/main/install.sh | sh
 ```
 
-The script checks the SHA-256 digest and installs the latest release in `/usr/local/bin`. Run it again to update. Set `TASKDECK_INSTALL_DIR` to choose a different directory. You can also download the macOS or Linux archive for ARM64 or x86-64 from [Releases](https://github.com/sab1tm/taskdeck/releases).
+Manual downloads for both platforms are available on the [Releases](https://github.com/sab1tm/taskdeck/releases) page.
 
 ## Usage
 
