@@ -163,7 +163,7 @@ func TestCompactWorkflow(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := activeSummary(db, path)
-		if err != nil || out != "#"+key+" ask Claude: Goal | step 2/2: Second | Question?\n" {
+		if err != nil || out != "T-"+key+" ask Claude: Goal | step 2/2: Second | Question?\n" {
 			t.Fatal(out, err)
 		}
 		if out, err := activeSummary(db, "/other"); err != nil || out != "" {

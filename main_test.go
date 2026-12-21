@@ -280,7 +280,7 @@ func TestCardMetadata(t *testing.T) {
 		item := task{id: 16, state: "done", agent: "Codex", updated: time.Now().Unix(), title: "Название", note: "Пояснение"}
 		lines := m.card(item, muted)
 		header := ansi.Strip(lines[0])
-		if len(lines) != 3 || !strings.Contains(header, "#16  Codex") || !strings.HasSuffix(header, stamp(item.updated)) || ansi.StringWidth(header) != width {
+		if len(lines) != 3 || !strings.Contains(header, "T-16  Codex") || !strings.HasSuffix(header, stamp(item.updated)) || ansi.StringWidth(header) != width {
 			t.Fatal(lines)
 		}
 	}
@@ -325,9 +325,42 @@ func TestStatusMarkers(t *testing.T) {
 			lines := m.card(task{id: 42, state: section.state, title: "Задача", agent: "Codex"}, section.color)
 			header := ansi.Strip(lines[0])
 			icon := statusIcons[section.state]
-			if ansi.StringWidth(icon) != 1 || !strings.HasPrefix(header, " "+icon+" #42") || ansi.StringWidth(header) > width || !strings.HasPrefix(ansi.Strip(lines[1]), " │ ") {
+			if ansi.StringWidth(icon) != 1 || !strings.HasPrefix(header, " "+icon+" T-42") || ansi.StringWidth(header) > width || !strings.HasPrefix(ansi.Strip(lines[1]), " │ ") {
 				t.Fatal(header)
 			}
 		}
+	}
+}
+
+func TestTaskReferences(t *testing.T) {
+	for _, s := range []string{"30", "T-30", "t-30", "t30", "T30", "#30"} {
+		id, err := parseTaskID(s)
+		if err != nil || taskRef(id) != "T-30" {
+			t.Fatal(s, id, err)
+		}
+	}
+	for _, s := range []string{"", "t", "t0", "t+30", "-30", "tt30", "T--30", "JIRA-30", "t9223372036854775808"} {
+		if _, err := parseTaskID(s); err == nil {
+			t.Fatal(s)
+		}
+	}
+	db, err := openDB(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = change(db, "/test", []string{"add", "JIRA-30", "--plan", "Check"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = change(db, "/test", []string{"work", "t1", "Review"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := updatePlan(db, "/test", []string{"plan", "t1"})
+	if err != nil || !strings.HasPrefix(out, "T-1 JIRA-30 ") {
+		t.Fatal(out, err)
+	}
+	out, err = updatePlan(db, "/test", []string{"step", "T1", "1", "OK", "--done"})
+	if err != nil || out != "T-1" {
+		t.Fatal(out, err)
 	}
 }

@@ -33,9 +33,9 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 	if len(args) < 2 || (args[0] == "step" && len(args) != 4 && !(finish && len(args) <= 6)) {
 		return "", errors.New(usage)
 	}
-	id, err := strconv.ParseInt(args[1], 10, 64)
+	id, err := parseTaskID(args[1])
 	if err != nil {
-		return "", errors.New(usage)
+		return "", err
 	}
 	tx, err := db.Begin()
 	if err != nil {
@@ -46,7 +46,7 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 	t.id = id
 	err = tx.QueryRow("SELECT state,title FROM tasks WHERE id=? AND project_path=?", id, path).Scan(&t.state, &t.title)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("No task #%d in %s", id, path)
+		return "", fmt.Errorf("No task %s in %s", taskRef(id), path)
 	}
 	if err != nil {
 		return "", err
@@ -68,7 +68,7 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 	}
 	n := t.completed()
 	if args[0] == "plan" && len(args) == 2 {
-		out := fmt.Sprintf("#%d %s [%s] %d/%d", id, t.title, t.state, n, len(t.steps))
+		out := fmt.Sprintf("%s %s [%s] %d/%d", taskRef(id), t.title, t.state, n, len(t.steps))
 		for i, s := range t.steps {
 			status := "pending"
 			if s.result != "" {
@@ -93,7 +93,7 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 			return "", errors.New("--done requires the last step and a nonempty result")
 		}
 		if t.state == "done" && t.steps[len(t.steps)-1].result == clean(args[3]) {
-			return fmt.Sprint(id), nil
+			return taskRef(id), nil
 		}
 	}
 	if t.state == "done" || t.state == "cancel" {
@@ -118,13 +118,13 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 			return "", errors.New("Expected a valid step number and a result")
 		}
 		if !finish && pos <= n && t.steps[pos-1].result == result {
-			return fmt.Sprint(id), nil
+			return taskRef(id), nil
 		}
 		if t.state != "work" {
 			return "", errors.New("Resume this task with work before completing a step")
 		}
 		if pos != n+1 {
-			return "", fmt.Errorf("Step %d is not current. Check taskdeck plan %d", pos, id)
+			return "", fmt.Errorf("Step %d is not current. Check taskdeck plan %s", pos, taskRef(id))
 		}
 		if _, err = tx.Exec("UPDATE steps SET result=? WHERE task_id=? AND position=?", result, id, pos); err != nil {
 			return "", err
@@ -138,7 +138,7 @@ func updatePlan(db *sql.DB, path string, args []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprint(id), tx.Commit()
+	return taskRef(id), tx.Commit()
 }
 
 func insertSteps(tx *sql.Tx, id int64, completed int, titles []string) error {
@@ -158,7 +158,7 @@ func insertSteps(tx *sql.Tx, id int64, completed int, titles []string) error {
 func activeSummary(db *sql.DB, path string) (string, error) {
 	rows, err := db.Query(`SELECT t.id,t.state,t.agent,t.title,t.note,
  (SELECT COUNT(*) FROM steps WHERE task_id=t.id),
- s.position,s.title FROM tasks t LEFT JOIN steps s ON s.task_id=t.id AND
+ s.position,s.title,coalesce(j.issue_key,'') FROM tasks t LEFT JOIN jira_links j ON j.task_id=t.id LEFT JOIN steps s ON s.task_id=t.id AND
  s.position=(SELECT MIN(position) FROM steps WHERE task_id=t.id AND result='')
  WHERE t.project_path=? AND t.state IN ('work','ask') ORDER BY t.state,t.id`, path)
 	if err != nil {
@@ -171,10 +171,13 @@ func activeSummary(db *sql.DB, path string) (string, error) {
 		var total int
 		var pos sql.NullInt64
 		var current sql.NullString
-		if err := rows.Scan(&t.id, &t.state, &t.agent, &t.title, &t.note, &total, &pos, &current); err != nil {
+		if err := rows.Scan(&t.id, &t.state, &t.agent, &t.title, &t.note, &total, &pos, &current, &t.jira.Key); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&out, "#%d %s %s: %s", t.id, t.state, clean(t.agent), clean(t.title))
+		fmt.Fprintf(&out, "%s %s %s: %s", taskRef(t.id), t.state, clean(t.agent), clean(t.title))
+		if t.jira.Key != "" {
+			fmt.Fprintf(&out, " | %s", clean(t.jira.Key))
+		}
 		if pos.Valid {
 			fmt.Fprintf(&out, " | step %d/%d: %s", pos.Int64, total, clean(current.String))
 		} else if total > 0 {

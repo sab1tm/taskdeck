@@ -12,7 +12,7 @@
 <text x="10" y="71" fill="#74dfbe" font-weight="700" textLength="170" lengthAdjust="spacingAndGlyphs"> IN PROGRESS (2) </text>
 <text x="180" y="71" fill="#384960" font-weight="400" textLength="300" lengthAdjust="spacingAndGlyphs">──────────────────────────────</text>
 <text x="20" y="93" fill="#74dfbe" font-weight="700" textLength="10" lengthAdjust="spacingAndGlyphs">▶</text>
-<text x="40" y="93" fill="#74dfbe" font-weight="700" textLength="20" lengthAdjust="spacingAndGlyphs">#9</text>
+<text x="40" y="93" fill="#74dfbe" font-weight="700" textLength="30" lengthAdjust="spacingAndGlyphs">T-9</text>
 <text x="80" y="93" fill="#93a3bd" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">Codex</text>
 <text x="440" y="93" fill="#7889a5" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">10:18</text>
 <text x="20" y="115" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
@@ -40,7 +40,7 @@
 <text x="40" y="269" fill="#7889a5" font-weight="400" textLength="20" lengthAdjust="spacingAndGlyphs">○ </text>
 <text x="60" y="269" fill="#93a3bd" font-weight="400" textLength="220" lengthAdjust="spacingAndGlyphs">Verify the sample file</text>
 <text x="20" y="291" fill="#74dfbe" font-weight="700" textLength="10" lengthAdjust="spacingAndGlyphs">▶</text>
-<text x="40" y="291" fill="#74dfbe" font-weight="700" textLength="30" lengthAdjust="spacingAndGlyphs">#10</text>
+<text x="40" y="291" fill="#74dfbe" font-weight="700" textLength="40" lengthAdjust="spacingAndGlyphs">T-10</text>
 <text x="90" y="291" fill="#93a3bd" font-weight="400" textLength="60" lengthAdjust="spacingAndGlyphs">Claude</text>
 <text x="440" y="291" fill="#7889a5" font-weight="400" textLength="50" lengthAdjust="spacingAndGlyphs">10:16</text>
 <text x="20" y="313" fill="#384960" font-weight="400" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>

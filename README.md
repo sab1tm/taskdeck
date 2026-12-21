@@ -125,7 +125,25 @@ The bar counts completed stages. ✓ shows a completed step with its result, ▶
 
 By default, active plans are open and completed plans are hidden. Press `p` once to see just progress and the current step, twice to inspect all results, and again to restore automatic mode. Use `taskdeck plan ID` to inspect a plan even after a task leaves the recent list.
 
+## Jira through your agent
+
+Ask an agent with Atlassian MCP access to import selected issues from a board into TaskDeck. Run it in the project directory. The agent reads Jira and writes a batch to local SQLite. TaskDeck needs no Jira credentials. Repeat the request to refresh the cards.
+
+```sh
+taskdeck jira -a Codex <<'JSON'
+[{"key":"APP-42","title":"Проверить отчёт","column":"Review","priority":"High","url":"https://example.atlassian.net/browse/APP-42"}]
+JSON
+```
+
+Use the board column mapped from the issue status ID. The CLI accepts canonical HTTPS links ending in `/browse/KEY` and returns one mapping per issue, e.g. `T-30 APP-42`. Click the underlined key in a mouse-enabled terminal to open the issue in your default browser (macOS or Linux with `xdg-open`).
+
+New cards start in TODO. Use `taskdeck work T-30 "Начал проверку"` to start one. The project directory, Jira site and issue key identify a card. Refreshing updates the title, column and priority while preserving the local status, plan and notes. Omitted cards stay on the board. Invalid input rolls back the entire batch.
+
+For direct SQLite clients, insert into `jira_tasks(project_path,project,agent,title,site,issue_key,board_column,priority)` using bound parameters. Use the absolute physical directory, project label and lowercase HTTPS site origin without a trailing slash. Read back `task_ref` from the same view. The CLI handles path resolution and link validation automatically.
+
 ## CLI
+
+TaskDeck IDs use the prefix `T-`, for example `T-30`. Use `taskdeck plan T-30` to inspect that task. Existing tasks keep their numbers, and commands still accept `30`, `t30` or `T30`. Scripts that parse numeric output should account for the new prefix. Step numbers stay numeric. Jira keys in task titles remain unchanged.
 
 ```sh
 id=$(taskdeck add "Check the importer" -a Codex)

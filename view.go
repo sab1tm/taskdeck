@@ -21,11 +21,26 @@ type model struct {
 	filter       int
 	savedOffset  int
 	err          error
+	openFailed   bool
 }
 
 type tick struct{}
 
+func (m model) hasJira() bool {
+	for _, t := range m.tasks {
+		if t.jira.Key != "" {
+			return true
+		}
+	}
+	return false
+}
 func (m model) Init() tea.Cmd {
+	if m.hasJira() {
+		return tea.Batch(nextTick(), tea.EnableMouseCellMotion)
+	}
+	return nextTick()
+}
+func nextTick() tea.Cmd {
 	return tea.Tick(600*time.Millisecond, func(time.Time) tea.Msg { return tick{} })
 }
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -33,7 +48,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = v.Width, v.Height
+	case openResult:
+		m.openFailed = v.err != nil
+	case tea.MouseMsg:
+		switch v.Button {
+		case tea.MouseButtonWheelUp:
+			m.offset -= 3
+		case tea.MouseButtonWheelDown:
+			m.offset += 3
+		case tea.MouseButtonLeft:
+			if v.Action == tea.MouseActionPress {
+				if link := m.linkAt(v.X, v.Y); link != "" {
+					return m, func() tea.Msg { return openIssue(link) }
+				}
+			}
+		default:
+			return m, nil
+		}
 	case tick:
+		wasLinked := m.hasJira()
 		tasks, err := read(m.db, m.path)
 		m.err = err
 		if err == nil {
@@ -48,8 +81,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.tasks = tasks
 		}
-		cmd = m.Init()
+		cmd = nextTick()
+		if wasLinked != m.hasJira() {
+			mouse := tea.Cmd(tea.EnableMouseCellMotion)
+			if wasLinked {
+				mouse = tea.DisableMouse
+			}
+			cmd = tea.Batch(cmd, mouse)
+		}
 	case tea.KeyMsg:
+		m.openFailed = false
 		switch v.String() {
 		case "1", "2", "3", "4", "5":
 			if m.filter == 0 {
@@ -135,6 +176,9 @@ var statusIcons = map[string]string{
 }
 
 func (m model) card(t task, c lg.TerminalColor) []string {
+	return m.cardRows(t, c, nil, 0)
+}
+func (m model) cardRows(t task, c lg.TerminalColor, links map[int]jiraIssue, start int) []string {
 	w := max(1, m.w-3)
 	title, note := panel.Bold(true), panel
 	subdued := panel.Foreground(muted)
@@ -148,7 +192,7 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	}
 	// Keep metadata separate from wrapped task text.
 	marker := panel.Foreground(c).Bold(true)
-	id := marker.Render(fmt.Sprintf("#%d", t.id))
+	id := marker.Render(taskRef(t.id))
 	clock := stamp(t.updated)
 	grey := lg.Color("#7889A5")
 	agent := t.agent
@@ -166,6 +210,19 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	appendWrapped := func(text string, style lg.Style) {
 		for _, part := range strings.Split(ansi.Wrap(text, w, ""), "\n") {
 			lines = append(lines, style.Render(part))
+		}
+	}
+	if j := t.jira; j.Key != "" {
+		if links != nil {
+			links[start+len(lines)] = j
+		}
+		key := panel.Foreground(violet).Underline(true).Render(j.Key)
+		meta := j.Column + " · " + j.Priority
+		if lg.Width(key)+3+lg.Width(meta) <= w {
+			lines = append(lines, key+subdued.Render(" · "+meta))
+		} else {
+			lines = append(lines, fit(key, w))
+			appendWrapped(meta, subdued)
 		}
 	}
 	appendWrapped(t.title, title)
@@ -197,7 +254,22 @@ func (m model) card(t task, c lg.TerminalColor) []string {
 	return lines
 }
 
-func (m model) body() []string {
+func (m model) linkAt(x, y int) string {
+	if m.help || m.w < 13 || m.h < 5 || y < 2 || y >= m.h-2 || x < 3 || x >= m.w {
+		return ""
+	}
+	links := make(map[int]jiraIssue)
+	rows := m.bodyRows(links)
+	first := min(m.offset, max(0, len(rows)-m.page()))
+	issue := links[first+y-2]
+	if x-3 >= min(lg.Width(issue.Key), m.w-3) {
+		return ""
+	}
+	return issue.URL
+}
+
+func (m model) body() []string { return m.bodyRows(nil) }
+func (m model) bodyRows(links map[int]jiraIssue) []string {
 	var rows []string
 	for i, section := range sections {
 		if m.filter != 0 && m.filter != i+1 {
@@ -221,7 +293,7 @@ func (m model) body() []string {
 			rows = append(rows, ink(muted, "   No tasks"))
 		}
 		for _, t := range items {
-			rows = append(rows, m.card(t, section.color)...)
+			rows = append(rows, m.cardRows(t, section.color, links, len(rows))...)
 		}
 	}
 	if len(rows) == 0 {
@@ -276,6 +348,10 @@ func (m model) View() string {
 		status = fmt.Sprintf("%d waiting", ask)
 		color = gold
 	}
+	if m.openFailed {
+		status = "Open failed"
+		color = gold
+	}
 	if m.err != nil {
 		status = "Offline"
 		color = gold
@@ -299,7 +375,7 @@ func (m model) View() string {
 		}
 		if m.help {
 			title = "TaskDeck keys"
-			detail = "1–5  Filter tasks\nd  Toggle completed\np  Cycle plans\n↑↓  Scroll   q  Quit\nEsc  Back"
+			detail = "1–5  Filter tasks\nd  Toggle completed\np  Cycle plans\n↑↓  Scroll   q  Quit\nClick Jira key to open\nEsc  Back"
 		}
 		box := panel.Border(lg.RoundedBorder()).BorderForeground(line).BorderBackground(bg).Padding(1, 2).Align(lg.Center)
 		message := panel.Bold(true).Foreground(violet).Render(title) + "\n" + ink(muted, detail)
