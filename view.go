@@ -26,16 +26,16 @@ type model struct {
 
 type tick struct{}
 
-func (m model) hasJira() bool {
+func (m model) hasExternal() bool {
 	for _, t := range m.tasks {
-		if t.jira.Key != "" {
+		if t.external.Key != "" {
 			return true
 		}
 	}
 	return false
 }
 func (m model) Init() tea.Cmd {
-	if m.hasJira() {
+	if m.hasExternal() {
 		return tea.Batch(nextTick(), tea.EnableMouseCellMotion)
 	}
 	return nextTick()
@@ -66,7 +66,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case tick:
-		wasLinked := m.hasJira()
+		wasLinked := m.hasExternal()
 		tasks, err := read(m.db, m.path)
 		m.err = err
 		if err == nil {
@@ -82,7 +82,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tasks = tasks
 		}
 		cmd = nextTick()
-		if wasLinked != m.hasJira() {
+		if wasLinked != m.hasExternal() {
 			mouse := tea.Cmd(tea.EnableMouseCellMotion)
 			if wasLinked {
 				mouse = tea.DisableMouse
@@ -178,7 +178,13 @@ var statusIcons = map[string]string{
 func (m model) card(t task, c lg.TerminalColor) []string {
 	return m.cardRows(t, c, nil, 0)
 }
-func (m model) cardRows(t task, c lg.TerminalColor, links map[int]jiraIssue, start int) []string {
+
+type externalHit struct {
+	left, right int
+	url         string
+}
+
+func (m model) cardRows(t task, c lg.TerminalColor, links map[int]externalHit, start int) []string {
 	w := max(1, m.w-3)
 	title, note := panel.Bold(true), panel
 	subdued := panel.Foreground(muted)
@@ -193,6 +199,31 @@ func (m model) cardRows(t task, c lg.TerminalColor, links map[int]jiraIssue, sta
 	// Keep metadata separate from wrapped task text.
 	marker := panel.Foreground(c).Bold(true)
 	id := marker.Render(taskRef(t.id))
+	var separateKey, remainingMeta string
+	if j := t.external; j.Key != "" {
+		key := panel.Foreground(violet).Underline(true).Render(j.Key)
+		meta := ""
+		for _, field := range []string{j.Column, j.Priority} {
+			if field != "" {
+				meta += " • " + field
+			}
+		}
+		meta += ")"
+		label := subdued.Render("(") + key + subdued.Render(meta)
+		if lg.Width(id)+1+lg.Width(label) > w {
+			label = subdued.Render("(") + key
+			remainingMeta = strings.TrimSpace(meta)
+		}
+		if lg.Width(id)+1+lg.Width(label) <= w {
+			if links != nil {
+				x := 3 + lg.Width(id) + 2
+				links[start] = externalHit{x, x + lg.Width(key), j.URL}
+			}
+			id += panel.Render(" ") + label
+		} else {
+			separateKey = label
+		}
+	}
 	clock := stamp(t.updated)
 	grey := lg.Color("#7889A5")
 	agent := t.agent
@@ -204,6 +235,8 @@ func (m model) cardRows(t task, c lg.TerminalColor, links map[int]jiraIssue, sta
 	if space >= 5 {
 		left := id + panel.Render("  ") + ink(muted, fit(agent, space))
 		lines = []string{pair(left, ink(grey, clock), w)}
+	} else if t.external.Key != "" && lg.Width(id)+3 > w {
+		lines = []string{id, pair(ink(muted, fit(agent, max(1, w-lg.Width(clock)-1))), ink(grey, clock), w)}
 	} else {
 		lines = []string{fit(id+panel.Render("  ")+ink(muted, agent), w), ink(grey, clock)}
 	}
@@ -212,17 +245,15 @@ func (m model) cardRows(t task, c lg.TerminalColor, links map[int]jiraIssue, sta
 			lines = append(lines, style.Render(part))
 		}
 	}
-	if j := t.jira; j.Key != "" {
-		if links != nil {
-			links[start+len(lines)] = j
+	if j := t.external; j.Key != "" {
+		if separateKey != "" {
+			if links != nil {
+				links[start+len(lines)] = externalHit{4, 4 + lg.Width(j.Key), j.URL}
+			}
+			lines = append(lines, fit(separateKey, w))
 		}
-		key := panel.Foreground(violet).Underline(true).Render(j.Key)
-		meta := j.Column + " · " + j.Priority
-		if lg.Width(key)+3+lg.Width(meta) <= w {
-			lines = append(lines, key+subdued.Render(" · "+meta))
-		} else {
-			lines = append(lines, fit(key, w))
-			appendWrapped(meta, subdued)
+		if remainingMeta != "" {
+			appendWrapped(remainingMeta, subdued)
 		}
 	}
 	appendWrapped(t.title, title)
@@ -258,18 +289,18 @@ func (m model) linkAt(x, y int) string {
 	if m.help || m.w < 13 || m.h < 5 || y < 2 || y >= m.h-2 || x < 3 || x >= m.w {
 		return ""
 	}
-	links := make(map[int]jiraIssue)
+	links := make(map[int]externalHit)
 	rows := m.bodyRows(links)
 	first := min(m.offset, max(0, len(rows)-m.page()))
 	issue := links[first+y-2]
-	if x-3 >= min(lg.Width(issue.Key), m.w-3) {
+	if x < issue.left || x >= issue.right {
 		return ""
 	}
-	return issue.URL
+	return issue.url
 }
 
 func (m model) body() []string { return m.bodyRows(nil) }
-func (m model) bodyRows(links map[int]jiraIssue) []string {
+func (m model) bodyRows(links map[int]externalHit) []string {
 	var rows []string
 	for i, section := range sections {
 		if m.filter != 0 && m.filter != i+1 {
@@ -375,7 +406,7 @@ func (m model) View() string {
 		}
 		if m.help {
 			title = "TaskDeck keys"
-			detail = "1–5  Filter tasks\nd  Toggle completed\np  Cycle plans\n↑↓  Scroll   q  Quit\nClick Jira key to open\nEsc  Back"
+			detail = "1–5  Filter tasks\nd  Toggle completed\np  Cycle plans\n↑↓  Scroll   q  Quit\nClick issue key to open\nEsc  Back"
 		}
 		box := panel.Border(lg.RoundedBorder()).BorderForeground(line).BorderBackground(bg).Padding(1, 2).Align(lg.Center)
 		message := panel.Bold(true).Foreground(violet).Render(title) + "\n" + ink(muted, detail)

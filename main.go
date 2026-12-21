@@ -33,7 +33,7 @@ taskdeck add "Title" [-p project] [-a agent] [--plan "Step" ...]
 taskdeck plan ID ["Current step" "Next step" ... | --clear]
 taskdeck step ID NUMBER "Result" [--done ["Summary"]]
 taskdeck work|ask|todo|defer|done|cancel ID "Text"
-taskdeck jira -a AGENT < issues.json
+taskdeck import -a AGENT < issues.json
 taskdeck setup [codex|claude|--all]
 taskdeck version
 
@@ -56,7 +56,7 @@ func parseTaskID(value string) (int64, error) {
 }
 
 type task struct {
-	jira                               jiraIssue
+	external                           externalIssue
 	steps                              []step
 	id, updated, revision              int64
 	title, project, agent, state, note string
@@ -108,7 +108,7 @@ func migrate(db *sql.DB) error {
 	if _, err = tx.Exec(createSteps); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(createJira); err != nil {
+	if err = migrateExternal(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -226,8 +226,8 @@ func change(db *sql.DB, path string, args []string) (int64, error) {
 
 func read(db *sql.DB, path string) ([]task, error) {
 	rows, err := db.Query(`SELECT id,t.title,project,agent,state,note,updated,revision,coalesce(s.title,''),coalesce(s.result,''),
- coalesce(j.issue_key,''),coalesce(j.board_column,''),coalesce(j.priority,''),coalesce(j.site||'/browse/'||j.issue_key,'')
- FROM tasks t LEFT JOIN jira_links j ON j.task_id=t.id LEFT JOIN steps s ON s.task_id=t.id
+ coalesce(j.issue_key,''),coalesce(j.board_column,''),coalesce(j.priority,''),coalesce(j.url,'')
+ FROM tasks t LEFT JOIN external_links j ON j.task_id=t.id LEFT JOIN steps s ON s.task_id=t.id
  WHERE (?1='' OR project_path=?1) AND (state!='done' OR id IN (SELECT id FROM tasks WHERE (?1='' OR project_path=?1) AND state='done' ORDER BY revision DESC LIMIT 10))
  ORDER BY CASE state WHEN 'ask' THEN 0 WHEN 'work' THEN 1 WHEN 'defer' THEN 2 WHEN 'done' THEN 3 ELSE 4 END,
  CASE WHEN state IN ('done','cancel') THEN -revision ELSE id END, s.position`, path)
@@ -239,10 +239,10 @@ func read(db *sql.DB, path string) ([]task, error) {
 	for rows.Next() {
 		var t task
 		var s step
-		if err := rows.Scan(&t.id, &t.title, &t.project, &t.agent, &t.state, &t.note, &t.updated, &t.revision, &s.title, &s.result, &t.jira.Key, &t.jira.Column, &t.jira.Priority, &t.jira.URL); err != nil {
+		if err := rows.Scan(&t.id, &t.title, &t.project, &t.agent, &t.state, &t.note, &t.updated, &t.revision, &s.title, &s.result, &t.external.Key, &t.external.Column, &t.external.Priority, &t.external.URL); err != nil {
 			return nil, err
 		}
-		t.jira.Key, t.jira.Column, t.jira.Priority = clean(t.jira.Key), clean(t.jira.Column), clean(t.jira.Priority)
+		t.external.Key, t.external.Column, t.external.Priority = clean(t.external.Key), clean(t.external.Column), clean(t.external.Priority)
 		t.title, t.project, t.agent, t.note = clean(t.title), clean(t.project), clean(t.agent), clean(t.note)
 		if len(tasks) == 0 || tasks[len(tasks)-1].id != t.id {
 			tasks = append(tasks, t)
@@ -309,7 +309,7 @@ func setup(home, agent string) error {
 			normalized := strings.ReplaceAll(string(existing), previousCommand, "~/.local/bin/taskdeck")
 			normalized = strings.ReplaceAll(normalized, strconv.Quote(agent), `"Codex"`)
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(normalized)))
-			if normalized != skill && digest != "549d4fcee6327731241b60c8843247fac5dfd3a24a3d7de62529e0ceb4a01488" && digest != "8d5929b728427cb238e494ad73679b3185123d2b3493e57f3f4cd2130b8c9f03" && digest != "dbd69eda11839f6e4b4447004bb8776dd27a14a535ba31a9c0e31ed78b5e17cf" && digest != "0788e923f2793e3f0bbbd71d5cced41c04256e472a199e5fd46f7160188e5b7f" {
+			if normalized != skill && digest != "1b893878174da10cf01d5666253e146839693f340b5f1fb9bdda28ab55e67f6d" && digest != "549d4fcee6327731241b60c8843247fac5dfd3a24a3d7de62529e0ceb4a01488" && digest != "8d5929b728427cb238e494ad73679b3185123d2b3493e57f3f4cd2130b8c9f03" && digest != "dbd69eda11839f6e4b4447004bb8776dd27a14a535ba31a9c0e31ed78b5e17cf" && digest != "0788e923f2793e3f0bbbd71d5cced41c04256e472a199e5fd46f7160188e5b7f" {
 				return fmt.Errorf("Existing skill differs: %s", skillFile)
 			}
 		}
@@ -422,15 +422,15 @@ func run(args []string) error {
 	}
 	defer db.Close()
 	switch args[0] {
-	case "jira":
+	case "import", "jira":
 		if len(args) == 2 && args[1] == "--help" {
-			fmt.Println(jiraUsage)
+			fmt.Println(importUsage)
 			return nil
 		}
 		if len(args) != 3 || args[1] != "-a" {
-			return errors.New(jiraUsage)
+			return errors.New(importUsage)
 		}
-		out, err := importJira(db, path, args[2], os.Stdin)
+		out, err := importExternal(db, path, args[2], os.Stdin, args[0] == "jira")
 		if err == nil {
 			fmt.Print(out)
 		}

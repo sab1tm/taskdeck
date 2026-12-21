@@ -125,21 +125,24 @@ The bar counts completed stages. ✓ shows a completed step with its result, ▶
 
 By default, active plans are open and completed plans are hidden. Press `p` once to see just progress and the current step, twice to inspect all results, and again to restore automatic mode. Use `taskdeck plan ID` to inspect a plan even after a task leaves the recent list.
 
-## Jira through your agent
+## External issues through your agent
 
-Ask an agent with Atlassian MCP access to import selected issues from a board into TaskDeck. Run it in the project directory. The agent reads Jira and writes a batch to local SQLite. TaskDeck needs no Jira credentials. Repeat the request to refresh the cards.
+Ask an agent with access to your issue tracker (Jira, GitHub, GitLab, Linear, or another service) to import or refresh selected issues. Run the agent in the project directory. It reads the tracker and writes a batch to local SQLite.
 
 ```sh
-taskdeck jira -a Codex <<'JSON'
-[{"key":"APP-42","title":"Проверить отчёт","column":"Review","priority":"High","url":"https://example.atlassian.net/browse/APP-42"}]
+taskdeck import -a Codex <<'JSON'
+[
+  {"source":"jira","key":"APP-42","title":"Check report","column":"Review","priority":"High","url":"https://example.atlassian.net/browse/APP-42"},
+  {"source":"github","key":"#17","title":"Fix validation","column":"Open","url":"https://github.com/example/repo/issues/17"}
+]
 JSON
 ```
 
-Use the board column mapped from the issue status ID. The CLI accepts canonical HTTPS links ending in `/browse/KEY` and returns one mapping per issue, e.g. `T-30 APP-42`. Click the underlined key in a mouse-enabled terminal to open the issue in your default browser (macOS or Linux with `xdg-open`).
+Source, key, title and canonical HTTPS issue URL are required. Column and priority are optional. Click the underlined issue key to open the issue in your default browser (macOS or Linux with `xdg-open`).
 
-New cards start in TODO. Use `taskdeck work T-30 "Начал проверку"` to start one. The project directory, Jira site and issue key identify a card. Refreshing updates the title, column and priority while preserving the local status, plan and notes. Omitted cards stay on the board. Invalid input rolls back the entire batch.
+New cards start in TODO. The project directory, source and canonical URL identify a card, so issues with the same number in different repositories remain separate. Refreshing updates external fields while preserving local status, plan and notes. Invalid input rolls back the batch. The legacy `taskdeck jira` command and existing Jira cards remain supported.
 
-For direct SQLite clients, insert into `jira_tasks(project_path,project,agent,title,site,issue_key,board_column,priority)` using bound parameters. Use the absolute physical directory, project label and lowercase HTTPS site origin without a trailing slash. Read back `task_ref` from the same view. The CLI handles path resolution and link validation automatically.
+Direct SQLite clients can insert into `external_tasks(project_path,project,agent,title,source,url,issue_key,board_column,priority)` using bound parameters and read back `task_ref`. Use the absolute physical project directory and canonical URL. The CLI validates links and resolves the directory automatically.
 
 ## CLI
 

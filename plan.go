@@ -158,7 +158,7 @@ func insertSteps(tx *sql.Tx, id int64, completed int, titles []string) error {
 func activeSummary(db *sql.DB, path string) (string, error) {
 	rows, err := db.Query(`SELECT t.id,t.state,t.agent,t.title,t.note,
  (SELECT COUNT(*) FROM steps WHERE task_id=t.id),
- s.position,s.title,coalesce(j.issue_key,'') FROM tasks t LEFT JOIN jira_links j ON j.task_id=t.id LEFT JOIN steps s ON s.task_id=t.id AND
+ s.position,s.title,coalesce(j.issue_key,'') FROM tasks t LEFT JOIN external_links j ON j.task_id=t.id LEFT JOIN steps s ON s.task_id=t.id AND
  s.position=(SELECT MIN(position) FROM steps WHERE task_id=t.id AND result='')
  WHERE t.project_path=? AND t.state IN ('work','ask') ORDER BY t.state,t.id`, path)
 	if err != nil {
@@ -171,12 +171,12 @@ func activeSummary(db *sql.DB, path string) (string, error) {
 		var total int
 		var pos sql.NullInt64
 		var current sql.NullString
-		if err := rows.Scan(&t.id, &t.state, &t.agent, &t.title, &t.note, &total, &pos, &current, &t.jira.Key); err != nil {
+		if err := rows.Scan(&t.id, &t.state, &t.agent, &t.title, &t.note, &total, &pos, &current, &t.external.Key); err != nil {
 			return "", err
 		}
 		fmt.Fprintf(&out, "%s %s %s: %s", taskRef(t.id), t.state, clean(t.agent), clean(t.title))
-		if t.jira.Key != "" {
-			fmt.Fprintf(&out, " | %s", clean(t.jira.Key))
+		if t.external.Key != "" {
+			fmt.Fprintf(&out, " | %s", clean(t.external.Key))
 		}
 		if pos.Valid {
 			fmt.Fprintf(&out, " | step %d/%d: %s", pos.Int64, total, clean(current.String))
