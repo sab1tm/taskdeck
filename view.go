@@ -12,16 +12,17 @@ import (
 )
 
 type model struct {
-	plans        planMode
-	path         string
-	db           *sql.DB
-	tasks        []task
-	w, h, offset int
-	hidden, help bool
-	filter       int
-	savedOffset  int
-	err          error
-	openFailed   bool
+	plans         planMode
+	path          string
+	db            *sql.DB
+	tasks         []task
+	w, h, offset  int
+	showCompleted bool
+	help          bool
+	filter        int
+	savedOffset   int
+	err           error
+	openFailed    bool
 }
 
 type tick struct{}
@@ -124,7 +125,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.offset = len(m.body())
 		case "d", "в":
 			if m.filter == 0 {
-				m.hidden = !m.hidden
+				m.showCompleted = !m.showCompleted
 			}
 		}
 	}
@@ -306,7 +307,7 @@ func (m model) bodyRows(links map[int]externalHit) []string {
 		if m.filter != 0 && m.filter != i+1 {
 			continue
 		}
-		if m.filter == 0 && (section.state == "cancel" || m.hidden && section.state == "done") {
+		if m.filter == 0 && (section.state == "cancel" || !m.showCompleted && section.state == "done") {
 			continue
 		}
 		var items []task
@@ -365,12 +366,15 @@ func (m model) View() string {
 		return fit("TaskDeck", m.w)
 	}
 	ask, work := 0, 0
+	hasCompleted := false
 	for _, t := range m.tasks {
 		switch t.state {
 		case "ask":
 			ask++
 		case "work":
 			work++
+		case "done":
+			hasCompleted = true
 		}
 	}
 	status := fmt.Sprintf("%d active", work)
@@ -400,7 +404,7 @@ func (m model) View() string {
 			title = sections[m.filter-1].label
 			detail = "No tasks here"
 		}
-		if m.hidden && m.filter == 0 {
+		if hasCompleted && !m.showCompleted && m.filter == 0 {
 			title = "No active tasks"
 			detail = "d  Show completed"
 		}

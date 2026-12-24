@@ -102,6 +102,7 @@ func TestPlanDisplay(t *testing.T) {
 			t.Fatal(v)
 		}
 		m.tasks[0].state = "done"
+		m.filter = 4
 		if strings.Contains(m.View(), "↳") {
 			t.Fatal("expanded by default")
 		}

@@ -466,6 +466,7 @@ func run(args []string) error {
 		}
 		m := model{path: path, db: db, tasks: tasks, w: 80, h: 24}
 		if args[0] == "list" || (args[0] == "all" && !term.IsTerminal(os.Stdout.Fd())) {
+			m.showCompleted = true
 			fmt.Println(m.location())
 			fmt.Println(strings.Join(m.body(), "\n"))
 			return nil

@@ -99,7 +99,7 @@ The board uses the absolute directory path after resolving symlinks. Subdirector
 | 4 | COMPLETED (last ten) |
 | 5 | CANCELLED (hidden by default) |
 | Esc | Return to the default view |
-| d | Toggle completed tasks |
+| d | Toggle completed tasks on the board (hidden by default) |
 | p | Cycle plans between automatic, compact and detailed |
 | ↑ ↓ / j k | Scroll |
 | g / G | Jump to the top or bottom |

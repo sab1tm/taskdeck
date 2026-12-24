@@ -173,7 +173,7 @@ func TestDeferred(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ansi.Strip(model{tasks: tasks, w: 70, h: 40}.View())
+		return ansi.Strip(model{tasks: tasks, w: 70, h: 40, showCompleted: true}.View())
 	}
 	id := runCommand("add", "Проверка")
 	runCommand("defer", id, "После релиза")
@@ -211,7 +211,7 @@ func TestCategoryKeys(t *testing.T) {
 	}
 	m := model{path: "/a", tasks: tasks, w: 54, h: 30}
 	original := m.View()
-	if strings.Contains(original, "Item5") || !strings.Contains(original, "Item3") {
+	if strings.Contains(original, "Item4") || strings.Contains(original, "Item5") || !strings.Contains(original, "Item3") {
 		t.Fatal(original)
 	}
 	for key := '1'; key <= '5'; key++ {
@@ -223,6 +223,15 @@ func TestCategoryKeys(t *testing.T) {
 	}
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if cmd != nil || next.View() != original {
+		t.Fatal(next.View())
+	}
+	toggle := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}}
+	next, _ = next.Update(toggle)
+	if !strings.Contains(next.View(), "Item4") {
+		t.Fatal(next.View())
+	}
+	next, _ = next.Update(toggle)
+	if next.View() != original {
 		t.Fatal(next.View())
 	}
 }
